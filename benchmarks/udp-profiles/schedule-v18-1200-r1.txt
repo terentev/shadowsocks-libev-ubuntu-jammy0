@@ -1,0 +1,15 @@
+# Total Lost Samples: 0
+# Samples: 320  of event 'cycles:u'
+    40.29%  ss-tunnel-v18  ss-tunnel-v18     [.] chacha20_ietf_datagram_xor.isra.0
+    18.81%  ss-tunnel-v18  ss-tunnel-v18     [.] chacha20_encrypt_bytes.part.0
+    12.42%  ss-tunnel-v18  ss-tunnel-v18     [.] ppbloom_add
+     2.50%  ss-tunnel-v18  ss-tunnel-v18     [.] cache_lookup
+     1.76%  ss-tunnel-v18  ss-tunnel-v18     [.] server_recv_cb
+     1.56%  ss-tunnel-v18  ss-tunnel-v18     [.] ev_run
+     1.30%  ss-tunnel-v18  libc.so.6         [.] clock_gettime
+     1.21%  ss-tunnel-v18  ss-tunnel-v18     [.] check_hashed
+     1.02%  ss-tunnel-v18  ss-tunnel-v18     [.] epoll_poll
+     1.01%  ss-tunnel-v18  ss-tunnel-v18     [.] randombytes_buf
+     0.99%  ss-tunnel-v18  ss-tunnel-v18     [.] ev_timer_again
+     0.97%  ss-tunnel-v18  ss-tunnel-v18     [.] murmurhash2
+     0.91%  ss-tunnel-v18  ss-tunnel-v18     [.] cipher_ctx_set_nonce
