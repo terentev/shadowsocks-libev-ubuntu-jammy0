@@ -1,4 +1,5 @@
-version,download_mb,upload_mb,server_id,source
-v11,265,122,,user_reported
-v12,193,122,,user_reported
-v13,198,101,,user_reported
+version,download_mb,upload_mb,server_id,source,run
+v11,265,122,,user_reported,
+v11,189,122,,user_reported,v11-phone-r2
+v12,193,122,,user_reported,
+v13,198,101,,user_reported,

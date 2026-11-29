@@ -1,0 +1,19 @@
+v11-phone-r2
+
+Счётчики охватывают весь процесс ss-tunnel за окно записи.
+Окно записи 99 с.
+task-clock 13.246 с.
+Пиковое CPU-время за интервал около 1 с — 798.13 мс.
+Доступно 96 интервалов task-clock.
+
+# Total Lost Samples: 0
+# Samples: 970  of event 'cycles:u'
+
+32.12%  ss-tunnel  ss-tunnel         [.] chacha20_ietf_datagram_xor.isra.0
+13.61%  ss-tunnel  ss-tunnel         [.] ppbloom_add
+9.92%  ss-tunnel  ss-tunnel         [.] chacha20_encrypt_bytes.part.0
+3.45%  ss-tunnel  ss-tunnel         [.] cache_lookup
+3.17%  ss-tunnel  ss-tunnel         [.] check_hashed
+2.21%  ss-tunnel  ss-tunnel         [.] remote_recv_cb
+1.99%  ss-tunnel  libc.so.6         [.] malloc
+1.58%  ss-tunnel  ss-tunnel         [.] ev_run
