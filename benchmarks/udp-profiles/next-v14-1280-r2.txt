@@ -1,0 +1,18 @@
+# Total Lost Samples: 0
+# Samples: 332  of event 'cycles:u'
+    44.66%  ss-tunnel-v14  ss-tunnel-v14     [.] chacha20_ietf_datagram_xor.isra.0
+    14.27%  ss-tunnel-v14  ss-tunnel-v14     [.] ppbloom_add_precomputed
+     4.64%  ss-tunnel-v14  ss-tunnel-v14     [.] chacha20_encrypt_bytes.part.0
+     3.55%  ss-tunnel-v14  ss-tunnel-v14     [.] cache_lookup
+     2.33%  ss-tunnel-v14  ss-tunnel-v14     [.] server_recv_cb
+     2.22%  ss-tunnel-v14  ss-tunnel-v14     [.] ev_run
+     1.52%  ss-tunnel-v14  ss-tunnel-v14     [.] check_hashed
+     1.48%  ss-tunnel-v14  libc.so.6         [.] malloc
+     1.19%  ss-tunnel-v14  ss-tunnel-v14     [.] ev_timer_again
+     1.14%  ss-tunnel-v14  [vdso]            [.] __kernel_clock_gettime
+     0.91%  ss-tunnel-v14  ss-tunnel-v14     [.] epoll_poll
+     0.91%  ss-tunnel-v14  ss-tunnel-v14     [.] ev_feed_event
+     0.90%  ss-tunnel-v14  ss-tunnel-v14     [.] randombytes_linux_getrandom
+     0.90%  ss-tunnel-v14  libc.so.6         [.] memcmp
+     0.86%  ss-tunnel-v14  libc.so.6         [.] clock_gettime
+     0.82%  ss-tunnel-v14  ss-tunnel-v14     [.] ev_invoke_pending

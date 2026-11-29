@@ -1,0 +1,16 @@
+# Total Lost Samples: 0
+# Samples: 324  of event 'cycles:u'
+    41.40%  ss-tunnel-v17  ss-tunnel-v17     [.] chacha20_ietf_datagram_xor.isra.0
+    16.54%  ss-tunnel-v17  ss-tunnel-v17     [.] ppbloom_add
+     5.76%  ss-tunnel-v17  ss-tunnel-v17     [.] chacha20_encrypt_bytes.part.0
+     5.60%  ss-tunnel-v17  ss-tunnel-v17     [.] cache_lookup
+     3.64%  ss-tunnel-v17  ss-tunnel-v17     [.] server_recv_cb
+     2.74%  ss-tunnel-v17  ss-tunnel-v17     [.] ev_run
+     2.32%  ss-tunnel-v17  ss-tunnel-v17     [.] check_hashed
+     1.93%  ss-tunnel-v17  ss-tunnel-v17     [.] epoll_poll
+     1.53%  ss-tunnel-v17  ss-tunnel-v17     [.] murmurhash2
+     1.44%  ss-tunnel-v17  ss-tunnel-v17     [.] ev_timer_again
+     1.43%  ss-tunnel-v17  [vdso]            [.] __kernel_clock_gettime
+     1.21%  ss-tunnel-v17  ss-tunnel-v17     [.] stream_decrypt_all
+     1.13%  ss-tunnel-v17  ss-tunnel-v17     [.] stream_cipher_ctx_init
+     0.89%  ss-tunnel-v17  ss-tunnel-v17     [.] remote_recv_cb
