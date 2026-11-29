@@ -1,0 +1,72 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -177,6 +177,13 @@
+ endif ()
+ 
+ add_subdirectory(src)
++cmake_policy(SET CMP0069 NEW)
++include(CheckIPOSupported)
++check_ipo_supported(RESULT tunnel_ipo_supported OUTPUT tunnel_ipo_error)
++if(NOT tunnel_ipo_supported)
++    message(FATAL_ERROR "ss-tunnel LTO is unavailable: ${tunnel_ipo_error}")
++endif()
++set_property(TARGET ss-tunnel PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+ add_subdirectory(doc)
+ 
+ # Testing
+--- a/src/ppbloom.c
++++ b/src/ppbloom.c
+@@ -26,6 +26,9 @@
+ #include "bloom.h"
+ #include "ppbloom.h"
+ #include "utils.h"
++#ifdef MODULE_TUNNEL
++#include "../libbloom/murmur2/murmurhash2.h"
++#endif
+ 
+ #define PING 0
+ #define PONG 1
+@@ -59,20 +62,32 @@
+     return 0;
+ }
+ 
++#ifdef MODULE_TUNNEL
++static int
++check_hashed(const struct bloom *filter, unsigned int a, unsigned int b)
++{
++    for (unsigned int i = 0; i < filter->hashes; i++) {
++        unsigned int x = (a + i * b) % filter->bits;
++        if (!(filter->bf[x >> 3] & (1U << (x & 7))))
++            return 0;
++    }
++    return 1;
++}
++#endif
++
+ int
+ ppbloom_check(const void *buffer, int len)
+ {
+-    int ret;
+-
+-    ret = bloom_check(ppbloom + PING, buffer, len);
+-    if (ret)
+-        return ret;
+-
+-    ret = bloom_check(ppbloom + PONG, buffer, len);
+-    if (ret)
+-        return ret;
+-
+-    return 0;
++#ifdef MODULE_TUNNEL
++    if (ppbloom[PING].ready && ppbloom[PONG].ready) {
++        unsigned int a = murmurhash2(buffer, len, 0x9747b28c);
++        unsigned int b = murmurhash2(buffer, len, a);
++        return check_hashed(&ppbloom[PING], a, b) ||
++               check_hashed(&ppbloom[PONG], a, b);
++    }
++#endif
++    int ret = bloom_check(ppbloom + PING, buffer, len);
++    return ret ? ret : bloom_check(ppbloom + PONG, buffer, len);
+ }
+ 
+ int
