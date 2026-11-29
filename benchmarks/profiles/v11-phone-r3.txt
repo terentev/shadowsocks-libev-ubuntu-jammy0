@@ -1,0 +1,23 @@
+v11-phone-r3
+
+Телефонный прогон. Скачано 269 МБ, загружено 122 МБ.
+Счётчики охватывают весь процесс ss-tunnel за окно записи.
+Окно записи 104 с.
+task-clock по доступным интервалам 16.136 с.
+Доступно 103 интервалов task-clock, недоступно 1.
+Первые три интервала CPU, мс — 5, 3, 3.6.
+Пиковое CPU-время за интервал около 1 с — 810.00 мс.
+
+# Total Lost Samples: 0
+# Samples: 2K of event 'cycles:u'
+
+33.23%  ss-tunnel  ss-tunnel         [.] chacha20_ietf_datagram_xor.isra.0
+10.44%  ss-tunnel  ss-tunnel         [.] ppbloom_add
+7.82%  ss-tunnel  ss-tunnel         [.] chacha20_encrypt_bytes.part.0
+5.38%  ss-tunnel  ss-tunnel         [.] cache_lookup
+3.02%  ss-tunnel  ss-tunnel         [.] check_hashed
+2.34%  ss-tunnel  ss-tunnel         [.] ev_run
+2.23%  ss-tunnel  libc.so.6         [.] malloc
+1.88%  ss-tunnel  ss-tunnel         [.] server_recv_cb
+1.38%  ss-tunnel  ss-tunnel         [.] murmurhash2
+1.35%  ss-tunnel  ss-tunnel         [.] remote_recv_cb
