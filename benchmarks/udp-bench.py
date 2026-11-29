@@ -94,7 +94,7 @@ def bench(args):
             local_port = get_port()
         config = {
             "server": LOOPBACK, "server_port": server_port, "password": password,
-            "method": "chacha20-ietf", "mode": "udp_only", "timeout": 30,
+            "method": args.method, "mode": "udp_only", "timeout": 30,
         }
         server_config = out / "server.json"
         tunnel_config = out / "tunnel.json"
@@ -172,6 +172,8 @@ def main():
     bench_parser.add_argument("--server", type=Path, required=True)
     bench_parser.add_argument("--work", type=Path, default=Path("/root/cg"))
     bench_parser.add_argument("--label", required=True)
+    bench_parser.add_argument("--method", default="chacha20-ietf",
+                              help="Shadowsocks cipher for both loopback peers")
     bench_parser.add_argument("--perf", default="/usr/lib/linux-tools-5.15.0-204/perf")
     bench_parser.add_argument("--packets", type=int, default=20000)
     bench_parser.add_argument("--size", type=int, default=1280)

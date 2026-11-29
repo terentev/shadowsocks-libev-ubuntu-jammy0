@@ -299,3 +299,46 @@ Speedtest запускался на evg с сервером BRSK London № 4489
 | 1280 | 24.93 | 25.37 | +1.7% | 238.77 | 237.39 |
 
 [UDP-прогоны](benchmarks/udp-loopback.csv) · [Микробенчмарк](benchmarks/chacha-refine.csv).
+
+### Выбор шифра на ASUS
+
+На Broadcom ARMv8-A доступны инструкции `aes`, `pmull` и `asimd` (NEON). Ядро зарегистрировало драйвер Broadcom BCM SPU `gcm-aes-iproc`. Привязки `AF_ALG` типа `aead` к `gcm-aes-iproc` и `gcm(aes)` вернули `ENOENT`. Через этот интерфейс измерить SPU из chroot не удалось.
+
+В `ss-tunnel-v19` нет инструкций AES и PMULL. Установленная libsodium 1.0.18 возвращает `0` из `crypto_aead_aes256gcm_is_available()`. В этой сборке все варианты AES-GCM проходят через программную реализацию mbed TLS 2.28.0. Ускорение ChaCha20-IETF через NEON в v19 реализовано отдельно.
+
+**Криптобиблиотека.** OpenSSL 3.0.2, одно ядро ARM, блоки 1280 байт, три прогона по 2 секунды на вариант. В каждой ячейке медиана в МиБ полезной нагрузки на секунду CPU. `OPENSSL_armcap=0` отключает выбор аппаратных путей ARM в тестовом процессе OpenSSL.
+
+| Алгоритм OpenSSL | Штатный путь, МиБ/с CPU | `OPENSSL_armcap=0`, МиБ/с CPU |
+| --- | ---: | ---: |
+| `aes-128-gcm` | 434.02 | 37.15 |
+| `aes-256-gcm` | 410.11 | 31.50 |
+| `chacha20-poly1305` | 187.34 | 126.51 |
+
+OpenSSL с инструкциями ARM ускорил AES-128-GCM в 11.7 раза. Это самый быстрый из измеренных вариантов. Он в 2.3 раза быстрее ChaCha20-Poly1305 в том же OpenSSL.
+
+```sh
+cd /root/cg
+algo=aes-128-gcm
+env -u OPENSSL_armcap taskset -c 2 openssl speed -seconds 2 -bytes 1280 -evp "$algo" -aead -mr
+env OPENSSL_armcap=0 taskset -c 2 openssl speed -seconds 2 -bytes 1280 -evp "$algo" -aead -mr
+```
+
+**Туннель v19.** Три локальных прогона на шифр, по 20 000 датаграмм по 1280 байт, с побайтной проверкой эхо-ответов. `perf stat` считал `task-clock` процесса `ss-tunnel`. Таблица показывает медианы. CPU и Мбит/с учитывают полезную нагрузку в обоих направлениях.
+
+| Метод Shadowsocks | CPU, с/ГиБ | Суммарно, Мбит/с |
+| --- | ---: | ---: |
+| `chacha20-ietf` | 25.14 | 238.38 |
+| `chacha20-ietf-poly1305` | 40.73 | 166.54 |
+| `aes-128-gcm` | 74.86 | 97.97 |
+| `aes-256-gcm` | 82.31 | 89.06 |
+
+Текущий `chacha20-ietf` показал минимальный расход CPU среди измеренных методов. Если требуется аутентификация на уровне Shadowsocks, в v19 быстрее всего `chacha20-ietf-poly1305`. Метод должен совпадать на клиенте и сервере. Для проверки `aes-128-gcm` с аппаратным ускорением в самом туннеле потребуется сборка с соответствующим криптографическим бэкендом и повторный UDP-замер.
+
+```sh
+cd /root/cg
+python3 shadowsocks-libev-ubuntu-jammy0/benchmarks/udp-bench.py bench \
+  --label cipher-aes128-r1 --method aes-128-gcm --size 1280 --packets 20000 \
+  --tunnel /root/ss-tunnel/ss-tunnel-v19 --server /root/cg/build-v0/bin/ss-server
+```
+
+[Замеры OpenSSL](benchmarks/cipher-openssl-arm64.csv) · [Замеры UDP](benchmarks/cipher-udp-v19.csv).
