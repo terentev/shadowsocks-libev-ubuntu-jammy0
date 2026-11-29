@@ -1,0 +1,40 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -177,6 +177,13 @@
+ endif ()
+ 
+ add_subdirectory(src)
++cmake_policy(SET CMP0069 NEW)
++include(CheckIPOSupported)
++check_ipo_supported(RESULT tunnel_ipo_supported OUTPUT tunnel_ipo_error)
++if(NOT tunnel_ipo_supported)
++    message(FATAL_ERROR "ss-tunnel LTO is unavailable: ${tunnel_ipo_error}")
++endif()
++set_property(TARGET ss-tunnel PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+ add_subdirectory(doc)
+ 
+ # Testing
+--- a/src/udprelay.c
++++ b/src/udprelay.c
+@@ -192,14 +192,17 @@
+ 
+ #endif
+ 
+-#define HASH_KEY_LEN sizeof(struct sockaddr_storage) + sizeof(int)
++#if defined(MODULE_TUNNEL) && defined(__linux__)
++#define UDP_HASH_ADDR_SIZE sizeof(struct sockaddr_in6)
++#else
++#define UDP_HASH_ADDR_SIZE sizeof(struct sockaddr_storage)
++#endif
++#define HASH_KEY_LEN (UDP_HASH_ADDR_SIZE + sizeof(int))
+ static char *
+ hash_key(const int af, const struct sockaddr_storage *addr)
+ {
+-    size_t addr_len = sizeof(struct sockaddr_storage);
++    size_t addr_len = UDP_HASH_ADDR_SIZE;
+     static char key[HASH_KEY_LEN];
+-
+-    memset(key, 0, HASH_KEY_LEN);
+     memcpy(key, &af, sizeof(int));
+     memcpy(key + sizeof(int), (const uint8_t *)addr, addr_len);
+ 
