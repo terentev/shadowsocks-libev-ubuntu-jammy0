@@ -1,0 +1,14 @@
+# Total Lost Samples: 0
+# Samples: 380  of event 'cycles:u'
+    48.84%  ss-tunnel-v6  ss-tunnel-v6      [.] chacha20_ietf_four_blocks
+    11.51%  ss-tunnel-v6  ss-tunnel-v6      [.] bloom_check_add.part.0
+     5.78%  ss-tunnel-v6  ss-tunnel-v6      [.] chacha20_encrypt_bytes.part.0
+     3.26%  ss-tunnel-v6  ss-tunnel-v6      [.] cache_lookup
+     1.65%  ss-tunnel-v6  libc.so.6         [.] malloc
+     1.58%  ss-tunnel-v6  libc.so.6         [.] __explicit_bzero_chk
+     1.45%  ss-tunnel-v6  ss-tunnel-v6      [.] ev_run
+     1.37%  ss-tunnel-v6  ss-tunnel-v6      [.] server_recv_cb
+     1.29%  ss-tunnel-v6  ss-tunnel-v6      [.] ev_timer_again
+     1.28%  ss-tunnel-v6  ss-tunnel-v6      [.] crypto_stream_xor_packet.isra.0
+     1.01%  ss-tunnel-v6  ss-tunnel-v6      [.] remote_recv_cb
+     0.99%  ss-tunnel-v6  ss-tunnel-v6      [.] murmurhash2

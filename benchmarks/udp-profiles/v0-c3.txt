@@ -1,0 +1,12 @@
+# Total Lost Samples: 0
+# Samples: 358  of event 'cycles:u'
+    59.85%  ss-tunnel-v0  ss-tunnel-v0      [.] chacha20_encrypt_bytes.part.0
+     9.06%  ss-tunnel-v0  ss-tunnel-v0      [.] bloom_check_add.part.0
+     3.63%  ss-tunnel-v0  ss-tunnel-v0      [.] cache_lookup
+     2.35%  ss-tunnel-v0  ss-tunnel-v0      [.] ev_run
+     1.93%  ss-tunnel-v0  ss-tunnel-v0      [.] remote_recv_cb
+     1.04%  ss-tunnel-v0  ss-tunnel-v0      [.] server_recv_cb
+     0.84%  ss-tunnel-v0  ss-tunnel-v0      [.] cork_ip_init
+     0.84%  ss-tunnel-v0  ss-tunnel-v0      [.] stream_encrypt_all
+     0.83%  ss-tunnel-v0  ss-tunnel-v0      [.] ppbloom_add
+     0.80%  ss-tunnel-v0  ss-tunnel-v0      [.] stream_ctx_release

@@ -32,6 +32,15 @@ fi
 
 cmake -S "$source_dir" -B "$build/ninja" -G Ninja -DBUILD_TESTING=OFF
 cmake --build "$build/ninja" --target ss-tunnel --parallel "$jobs"
+if [[ -f $source_dir/tests/test-chacha20-arm64.c ]]; then
+    cc -O2 -Wall -Wextra -Werror -I "$source_dir/src" \
+        "$source_dir/tests/test-chacha20-arm64.c" -lsodium -o "$build/test-chacha20-arm64"
+    "$build/test-chacha20-arm64"
+fi
+if [[ -f $source_dir/tests/test-ppbloom-compat.c ]]; then
+    git -C "$repository" show "$upstream:src/ppbloom.c" >"$build/ppbloom-original.c"
+    bash "$repository/scripts/test-ppbloom.sh" "$source_dir" "$build/ppbloom-original.c" "$build"
+fi
 install -m 0755 "$build/ninja/bin/ss-tunnel" "$out/ss-tunnel-$version"
 readelf -h "$out/ss-tunnel-$version" | grep 'AArch64'
 sha256sum "$out/ss-tunnel-$version"

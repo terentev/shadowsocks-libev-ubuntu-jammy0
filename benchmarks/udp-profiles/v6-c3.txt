@@ -1,0 +1,17 @@
+# Total Lost Samples: 0
+# Samples: 341  of event 'cycles:u'
+    52.18%  ss-tunnel-v6  ss-tunnel-v6      [.] chacha20_ietf_four_blocks
+     8.02%  ss-tunnel-v6  ss-tunnel-v6      [.] bloom_check_add.part.0
+     3.73%  ss-tunnel-v6  ss-tunnel-v6      [.] chacha20_encrypt_bytes.part.0
+     2.56%  ss-tunnel-v6  ss-tunnel-v6      [.] cache_lookup
+     2.56%  ss-tunnel-v6  ss-tunnel-v6      [.] server_recv_cb
+     1.81%  ss-tunnel-v6  libc.so.6         [.] malloc
+     1.35%  ss-tunnel-v6  ss-tunnel-v6      [.] ev_timer_again
+     1.31%  ss-tunnel-v6  ss-tunnel-v6      [.] ev_run
+     1.15%  ss-tunnel-v6  ss-tunnel-v6      [.] ev_invoke_pending
+     1.14%  ss-tunnel-v6  libc.so.6         [.] clock_gettime
+     1.07%  ss-tunnel-v6  libc.so.6         [.] cfree
+     0.92%  ss-tunnel-v6  ss-tunnel-v6      [.] stream_ietf_ext_ref_xor_ic
+     0.92%  ss-tunnel-v6  ss-tunnel-v6      [.] stream_decrypt_all
+     0.89%  ss-tunnel-v6  ss-tunnel-v6      [.] cork_ip_init
+     0.89%  ss-tunnel-v6  libc.so.6         [.] 0x000000000008e1dc

@@ -1,0 +1,17 @@
+# Total Lost Samples: 0
+# Samples: 332  of event 'cycles:u'
+    44.68%  ss-tunnel-v10  ss-tunnel-v10     [.] chacha20_ietf_datagram_xor.isra.0
+    12.16%  ss-tunnel-v10  ss-tunnel-v10     [.] bloom_check_add.part.0
+     3.87%  ss-tunnel-v10  ss-tunnel-v10     [.] chacha20_encrypt_bytes.part.0
+     2.88%  ss-tunnel-v10  ss-tunnel-v10     [.] cache_lookup
+     2.29%  ss-tunnel-v10  ss-tunnel-v10     [.] ev_run
+     1.51%  ss-tunnel-v10  ss-tunnel-v10     [.] stream_encrypt_all
+     1.48%  ss-tunnel-v10  ss-tunnel-v10     [.] murmurhash2
+     1.41%  ss-tunnel-v10  ss-tunnel-v10     [.] crypto_stream_chacha20_ietf_xor_ic
+     1.34%  ss-tunnel-v10  ss-tunnel-v10     [.] remote_recv_cb
+     1.24%  ss-tunnel-v10  ss-tunnel-v10     [.] server_recv_cb
+     1.17%  ss-tunnel-v10  ss-tunnel-v10     [.] stream_decrypt_all
+     1.09%  ss-tunnel-v10  ss-tunnel-v10     [.] stream_ietf_ext_ref_xor_ic
+     0.92%  ss-tunnel-v10  ss-tunnel-v10     [.] ev_invoke_pending
+     0.84%  ss-tunnel-v10  [vdso]            [.] __kernel_clock_gettime
+     0.81%  ss-tunnel-v10  [vdso]            [.] 0x0000000000000498
