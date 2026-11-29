@@ -1,0 +1,32 @@
+v18-phone-r1
+
+Телефонный прогон. Скачано 276 МБ, загружено 101 МБ.
+Счётчики охватывают весь процесс ss-tunnel за окно записи.
+Окно записи 142 с.
+task-clock 15.366 с.
+Медиана первого трёхсекундного участка за интервал составляет 1.26 мс CPU.
+Пиковое CPU-время за интервал около 1 с составляет 777.82 мс.
+Доступно 142 интервалов task-clock, недоступно 0.
+
+# Total Lost Samples: 0
+# Samples: 2K of event 'cycles:u'
+
+39.92%  ss-tunnel  ss-tunnel         [.] chacha20_ietf_datagram_xor.isra.0
+12.08%  ss-tunnel  ss-tunnel         [.] ppbloom_add
+11.38%  ss-tunnel  ss-tunnel         [.] chacha20_encrypt_bytes.part.0
+3.12%  ss-tunnel  ss-tunnel         [.] check_hashed
+2.67%  ss-tunnel  ss-tunnel         [.] ev_run
+2.10%  ss-tunnel  ss-tunnel         [.] cache_lookup
+1.97%  ss-tunnel  ss-tunnel         [.] server_recv_cb
+1.34%  ss-tunnel  ss-tunnel         [.] remote_recv_cb
+1.22%  ss-tunnel  [vdso]            [.] __kernel_clock_gettime
+1.22%  ss-tunnel  ss-tunnel         [.] ev_timer_again
+1.16%  ss-tunnel  ss-tunnel         [.] ev_invoke_pending
+0.98%  ss-tunnel  ss-tunnel         [.] cipher_ctx_set_nonce
+0.91%  ss-tunnel  ss-tunnel         [.] epoll_poll
+0.81%  ss-tunnel  ss-tunnel         [.] cork_ip_init
+0.66%  ss-tunnel  ss-tunnel         [.] murmurhash2
+0.53%  ss-tunnel  ss-tunnel         [.] stream_encrypt_all
+0.53%  ss-tunnel  ss-tunnel         [.] brealloc
+0.52%  ss-tunnel  ss-tunnel         [.] ev_feed_event
+0.50%  ss-tunnel  libc.so.6         [.] sendto
