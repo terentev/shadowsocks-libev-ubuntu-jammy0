@@ -1,0 +1,721 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -177,6 +177,13 @@
+ endif ()
+ 
+ add_subdirectory(src)
++cmake_policy(SET CMP0069 NEW)
++include(CheckIPOSupported)
++check_ipo_supported(RESULT tunnel_ipo_supported OUTPUT tunnel_ipo_error)
++if(NOT tunnel_ipo_supported)
++    message(FATAL_ERROR "ss-tunnel LTO is unavailable: ${tunnel_ipo_error}")
++endif()
++set_property(TARGET ss-tunnel PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+ add_subdirectory(doc)
+ 
+ # Testing
+--- a/src/cache.c
++++ b/src/cache.c
+@@ -217,9 +217,11 @@
+ 
+     HASH_FIND(hh, cache->entries, key, key_len, tmp);
+     if (tmp) {
+-        HASH_DELETE(hh, cache->entries, tmp);
+         tmp->ts = ev_time();
+-        HASH_ADD_KEYPTR(hh, cache->entries, tmp->key, key_len, tmp);
++        if (tmp->hh.next != NULL) {
++            HASH_DELETE(hh, cache->entries, tmp);
++            HASH_ADD_KEYPTR(hh, cache->entries, tmp->key, key_len, tmp);
++        }
+         *dirty_hack = tmp->data;
+     } else {
+         *dirty_hack = result = NULL;
+--- /dev/null
++++ b/src/chacha20_arm64.h
+@@ -0,0 +1,157 @@
++/*
++ * Four-block ChaCha20-IETF for little-endian AArch64.
++ * The state, counter and twenty rounds follow RFC 8439.
++ */
++#ifndef SS_CHACHA20_ARM64_H
++#define SS_CHACHA20_ARM64_H
++
++#include <arm_neon.h>
++#include <stdint.h>
++#include <string.h>
++#include <sodium.h>
++
++static inline uint32_t
++chacha_load32(const uint8_t *input)
++{
++    uint32_t value;
++    memcpy(&value, input, sizeof(value));
++    return value;
++}
++
++#define CHACHA_ROTATE(x, n) vsriq_n_u32(vshlq_n_u32((x), (n)), (x), 32 - (n))
++#define CHACHA_QUARTER(a, b, c, d) do {           \
++    (a) = vaddq_u32((a), (b));                    \
++    (d) = CHACHA_ROTATE(veorq_u32((d), (a)), 16); \
++    (c) = vaddq_u32((c), (d));                    \
++    (b) = CHACHA_ROTATE(veorq_u32((b), (c)), 12); \
++    (a) = vaddq_u32((a), (b));                    \
++    (d) = CHACHA_ROTATE(veorq_u32((d), (a)), 8);  \
++    (c) = vaddq_u32((c), (d));                    \
++    (b) = CHACHA_ROTATE(veorq_u32((b), (c)), 7);  \
++} while (0)
++
++static inline void
++chacha_xor16(uint8_t *output, const uint8_t *input, uint64x2_t words)
++{
++    vst1q_u8(output, veorq_u8(vreinterpretq_u8_u64(words), vld1q_u8(input)));
++}
++
++static inline void
++chacha_store_rows(uint8_t *output, const uint8_t *input, const uint32x4_t *x)
++{
++    uint64x2_t ab02 = vreinterpretq_u64_u32(vzip1q_u32(x[0], x[1]));
++    uint64x2_t cd02 = vreinterpretq_u64_u32(vzip1q_u32(x[2], x[3]));
++    uint64x2_t ab13 = vreinterpretq_u64_u32(vzip2q_u32(x[0], x[1]));
++    uint64x2_t cd13 = vreinterpretq_u64_u32(vzip2q_u32(x[2], x[3]));
++
++    chacha_xor16(output,       input,       vzip1q_u64(ab02, cd02));
++    chacha_xor16(output + 64,  input + 64,  vzip2q_u64(ab02, cd02));
++    chacha_xor16(output + 128, input + 128, vzip1q_u64(ab13, cd13));
++    chacha_xor16(output + 192, input + 192, vzip2q_u64(ab13, cd13));
++}
++
++static inline __attribute__((always_inline)) void
++chacha20_ietf_four_blocks(uint8_t *output, const uint8_t *input,
++                          const uint32x4_t initial[16])
++{
++    uint32x4_t x[16];
++    memcpy(x, initial, sizeof(x));
++    for (int round = 0; round < 10; round++) {
++        CHACHA_QUARTER(x[0], x[4], x[8],  x[12]);
++        CHACHA_QUARTER(x[1], x[5], x[9],  x[13]);
++        CHACHA_QUARTER(x[2], x[6], x[10], x[14]);
++        CHACHA_QUARTER(x[3], x[7], x[11], x[15]);
++        CHACHA_QUARTER(x[0], x[5], x[10], x[15]);
++        CHACHA_QUARTER(x[1], x[6], x[11], x[12]);
++        CHACHA_QUARTER(x[2], x[7], x[8],  x[13]);
++        CHACHA_QUARTER(x[3], x[4], x[9],  x[14]);
++    }
++
++#pragma GCC unroll 16
++    for (int i = 0; i < 16; i++)
++        x[i] = vaddq_u32(x[i], initial[i]);
++
++#pragma GCC unroll 4
++    for (int i = 0; i < 4; i++)
++        chacha_store_rows(output + i * 16, input + i * 16, x + i * 4);
++}
++
++static inline void
++chacha20_ietf_one_block(uint8_t *output, const uint8_t *input,
++                        const uint8_t *nonce, uint32_t counter, const uint8_t *key)
++{
++    static const uint32_t constants[4] = {
++        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
++    };
++    uint32_t counter_nonce[4] = { counter, 0, 0, 0 };
++    memcpy(counter_nonce + 1, nonce, 12);
++
++    const uint32x4_t initial_a = vld1q_u32(constants);
++    const uint32x4_t initial_b = vreinterpretq_u32_u8(vld1q_u8(key));
++    const uint32x4_t initial_c = vreinterpretq_u32_u8(vld1q_u8(key + 16));
++    const uint32x4_t initial_d = vld1q_u32(counter_nonce);
++    uint32x4_t a = initial_a, b = initial_b, c = initial_c, d = initial_d;
++
++    for (int round = 0; round < 10; round++) {
++        CHACHA_QUARTER(a, b, c, d);
++        // Align the four diagonal quarter-rounds with the vector lanes.
++        b = vextq_u32(b, b, 1);
++        c = vextq_u32(c, c, 2);
++        d = vextq_u32(d, d, 3);
++        CHACHA_QUARTER(a, b, c, d);
++        b = vextq_u32(b, b, 3);
++        c = vextq_u32(c, c, 2);
++        d = vextq_u32(d, d, 1);
++    }
++
++    chacha_xor16(output, input, vreinterpretq_u64_u32(vaddq_u32(a, initial_a)));
++    chacha_xor16(output + 16, input + 16, vreinterpretq_u64_u32(vaddq_u32(b, initial_b)));
++    chacha_xor16(output + 32, input + 32, vreinterpretq_u64_u32(vaddq_u32(c, initial_c)));
++    chacha_xor16(output + 48, input + 48, vreinterpretq_u64_u32(vaddq_u32(d, initial_d)));
++}
++
++static int
++chacha20_ietf_datagram_xor(uint8_t *output, const uint8_t *input, size_t len,
++                           const uint8_t *nonce, const uint8_t *key)
++{
++    uint32_t counter = 0;
++    if (len >= 256) {
++
++        static const uint32_t constants[4] = {
++            0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
++        };
++        static const uint32_t lanes[4] = { 0, 1, 2, 3 };
++        uint32x4_t initial[16];
++        for (int i = 0; i < 4; i++)
++            initial[i] = vdupq_n_u32(constants[i]);
++        for (int i = 0; i < 8; i++)
++            initial[4 + i] = vdupq_n_u32(chacha_load32(key + i * 4));
++        initial[12] = vld1q_u32(lanes);
++        for (int i = 0; i < 3; i++)
++            initial[13 + i] = vdupq_n_u32(chacha_load32(nonce + i * 4));
++
++        do {
++            chacha20_ietf_four_blocks(output, input, initial);
++            initial[12] = vaddq_u32(initial[12], vdupq_n_u32(4));
++            counter += 4;
++            output += 256;
++            input += 256;
++            len -= 256;
++        } while (len >= 256);
++    }
++
++    if (len >= 64 && len < 128) {
++        chacha20_ietf_one_block(output, input, nonce, counter, key);
++        ++counter;
++        output += 64;
++        input += 64;
++        len -= 64;
++    }
++    if (len > 0)
++        return crypto_stream_chacha20_ietf_xor_ic(output, input, len, nonce, counter, key);
++    return 0;
++}
++
++#undef CHACHA_ROTATE
++#undef CHACHA_QUARTER
++#endif
+--- a/src/ppbloom.c
++++ b/src/ppbloom.c
+@@ -22,10 +22,14 @@
+ 
+ #include <errno.h>
+ #include <stdlib.h>
++#include <stdint.h>
+ 
+ #include "bloom.h"
+ #include "ppbloom.h"
+ #include "utils.h"
++#ifdef MODULE_TUNNEL
++#include "../libbloom/murmur2/murmurhash2.h"
++#endif
+ 
+ #define PING 0
+ #define PONG 1
+@@ -35,6 +39,9 @@
+ static int current;
+ static int entries;
+ static double error;
++#ifdef MODULE_TUNNEL
++static uint64_t bit_reciprocal;
++#endif
+ 
+ int
+ ppbloom_init(int n, double e)
+@@ -51,6 +58,9 @@
+     if (err)
+         return err;
+ 
++#ifdef MODULE_TUNNEL
++    bit_reciprocal = (UINT64_C(1) << 32) / (unsigned int)ppbloom[PING].bits;
++#endif
+     bloom_count[PING] = 0;
+     bloom_count[PONG] = 0;
+ 
+@@ -59,27 +69,69 @@
+     return 0;
+ }
+ 
++#ifdef MODULE_TUNNEL
++static inline uint32_t
++bloom_index(uint32_t value, uint32_t divisor, uint64_t reciprocal)
++{
++    // The truncated reciprocal underestimates the quotient by at most one.
++    uint32_t quotient = (uint32_t)((value * reciprocal) >> 32);
++    uint32_t remainder = value - quotient * divisor;
++    return remainder >= divisor ? remainder - divisor : remainder;
++}
++
++static void
++add_hashed(struct bloom *filter, unsigned int a, unsigned int b)
++{
++    uint32_t divisor = filter->bits;
++    uint64_t reciprocal = bit_reciprocal;
++    for (unsigned int i = 0; i < filter->hashes; i++) {
++        uint32_t x = bloom_index(a + i * b, divisor, reciprocal);
++        filter->bf[x >> 3] |= 1U << (x & 7);
++    }
++}
++
++static int
++check_hashed(const struct bloom *filter, unsigned int a, unsigned int b)
++{
++    for (unsigned int i = 0; i < filter->hashes; i++) {
++        uint32_t x = bloom_index(a + i * b, filter->bits, bit_reciprocal);
++        if (!(filter->bf[x >> 3] & (1U << (x & 7))))
++            return 0;
++    }
++    return 1;
++}
++#endif
++
+ int
+ ppbloom_check(const void *buffer, int len)
+ {
+-    int ret;
+-
+-    ret = bloom_check(ppbloom + PING, buffer, len);
+-    if (ret)
+-        return ret;
+-
+-    ret = bloom_check(ppbloom + PONG, buffer, len);
+-    if (ret)
+-        return ret;
+-
+-    return 0;
++#ifdef MODULE_TUNNEL
++    if (ppbloom[PING].ready && ppbloom[PONG].ready) {
++        unsigned int a = murmurhash2(buffer, len, 0x9747b28c);
++        unsigned int b = murmurhash2(buffer, len, a);
++        return check_hashed(&ppbloom[PING], a, b) ||
++               check_hashed(&ppbloom[PONG], a, b);
++    }
++#endif
++    int ret = bloom_check(ppbloom + PING, buffer, len);
++    return ret ? ret : bloom_check(ppbloom + PONG, buffer, len);
+ }
+ 
+ int
+ ppbloom_add(const void *buffer, int len)
+ {
+     int err;
+-    err = bloom_add(ppbloom + current, buffer, len);
++#ifdef MODULE_TUNNEL
++    if (ppbloom[current].ready) {
++        unsigned int a = murmurhash2(buffer, len, 0x9747b28c);
++        unsigned int b = murmurhash2(buffer, len, a);
++        add_hashed(&ppbloom[current], a, b);
++        err = 0;
++    } else
++#endif
++    {
++        err = bloom_add(ppbloom + current, buffer, len);
++    }
+     if (err == -1)
+         return err;
+ 
+--- a/src/stream.c
++++ b/src/stream.c
+@@ -168,6 +168,21 @@
+     return 0;
+ }
+ 
++#if defined(MODULE_TUNNEL) && defined(__AARCH64EL__) && defined(__ARM_NEON)
++#include "chacha20_arm64.h"
++#endif
++
++static int
++crypto_stream_xor_packet(uint8_t *output, const uint8_t *input, size_t len,
++                         const uint8_t *nonce, const uint8_t *key, int method)
++{
++#if defined(MODULE_TUNNEL) && defined(__AARCH64EL__) && defined(__ARM_NEON)
++    if (method == CHACHA20IETF)
++        return chacha20_ietf_datagram_xor(output, input, len, nonce, key);
++#endif
++    return crypto_stream_xor_ic(output, input, len, nonce, 0, key, method);
++}
++
+ const cipher_kt_t *
+ stream_get_cipher_type(int method)
+ {
+@@ -323,10 +338,9 @@
+ #endif
+ 
+     if (cipher->method >= SALSA20) {
+-        crypto_stream_xor_ic((uint8_t *)(ciphertext->data + nonce_len),
++        crypto_stream_xor_packet((uint8_t *)(ciphertext->data + nonce_len),
+                              (const uint8_t *)plaintext->data, (uint64_t)(plaintext->len),
+-                             (const uint8_t *)nonce,
+-                             0, cipher->key, cipher->method);
++                             (const uint8_t *)nonce, cipher->key, cipher->method);
+     } else {
+         err = cipher_ctx_update(&cipher_ctx, (uint8_t *)(ciphertext->data + nonce_len),
+                                 &ciphertext->len, (const uint8_t *)plaintext->data,
+@@ -463,10 +477,10 @@
+     cipher_ctx_set_nonce(&cipher_ctx, nonce, nonce_len, 0);
+ 
+     if (cipher->method >= SALSA20) {
+-        crypto_stream_xor_ic((uint8_t *)plaintext->data,
++        crypto_stream_xor_packet((uint8_t *)plaintext->data,
+                              (const uint8_t *)(ciphertext->data + nonce_len),
+                              (uint64_t)(ciphertext->len - nonce_len),
+-                             (const uint8_t *)nonce, 0, cipher->key, cipher->method);
++                             (const uint8_t *)nonce, cipher->key, cipher->method);
+     } else {
+         err = cipher_ctx_update(&cipher_ctx, (uint8_t *)plaintext->data, &plaintext->len,
+                                 (const uint8_t *)(ciphertext->data + nonce_len),
+--- a/src/udprelay.c
++++ b/src/udprelay.c
+@@ -788,8 +788,13 @@
+     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
+     memset(&src_addr, 0, src_addr_len);
+ 
++#ifdef MODULE_TUNNEL
++    buffer_t *buf = &server_ctx->upstream_packet;
++    brealloc(buf, buf_size, buf_size);
++#else
+     buffer_t *buf = ss_malloc(sizeof(buffer_t));
+     balloc(buf, buf_size);
++#endif
+ 
+     // recv
+     r = recvfrom(remote_ctx->fd, buf->data, buf_size, 0, (struct sockaddr *)&src_addr, &src_addr_len);
+@@ -961,8 +966,11 @@
+ 
+ CLEAN_UP:
+ 
++#ifndef MODULE_TUNNEL
+     bfree(buf);
+     ss_free(buf);
++#endif
++    return;
+ }
+ 
+ static void
+@@ -972,8 +980,13 @@
+     struct sockaddr_storage src_addr;
+     memset(&src_addr, 0, sizeof(struct sockaddr_storage));
+ 
++#ifdef MODULE_TUNNEL
++    buffer_t *buf = &server_ctx->client_packet;
++    brealloc(buf, buf_size, buf_size);
++#else
+     buffer_t *buf = ss_malloc(sizeof(buffer_t));
+     balloc(buf, buf_size);
++#endif
+ 
+     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
+     unsigned int offset    = 0;
+@@ -1426,8 +1439,11 @@
+ #endif
+ 
+ CLEAN_UP:
++#ifndef MODULE_TUNNEL
+     bfree(buf);
+     ss_free(buf);
++#endif
++    return;
+ }
+ 
+ void
+@@ -1489,6 +1505,8 @@
+     server_ctx->remote_addr_len = remote_addr_len;
+ #ifdef MODULE_TUNNEL
+     server_ctx->tunnel_addr = tunnel_addr;
++    balloc(&server_ctx->client_packet, buf_size);
++    balloc(&server_ctx->upstream_packet, buf_size);
+ #endif
+ #endif
+ 
+@@ -1511,6 +1529,10 @@
+ #ifdef MODULE_LOCAL
+         free((char*) server_ctx->remote_addr);
+ #endif
++#ifdef MODULE_TUNNEL
++        bfree(&server_ctx->client_packet);
++        bfree(&server_ctx->upstream_packet);
++#endif
+         ss_free(server_ctx);
+         server_ctx_list[server_num] = NULL;
+     }
+--- a/src/udprelay.h
++++ b/src/udprelay.h
+@@ -60,6 +60,8 @@
+     int remote_addr_len;
+ #ifdef MODULE_TUNNEL
+     ss_addr_t tunnel_addr;
++    buffer_t client_packet;
++    buffer_t upstream_packet;
+ #endif
+ #endif
+ #ifdef MODULE_REMOTE
+--- /dev/null
++++ b/tests/test-chacha20-arm64.c
+@@ -0,0 +1,35 @@
++#include <stdio.h>
++#include <string.h>
++#include <sodium.h>
++
++#include "chacha20_arm64.h"
++
++int
++main(void)
++{
++    if (sodium_init() < 0)
++        return 1;
++
++    uint8_t key[crypto_stream_chacha20_ietf_KEYBYTES];
++    uint8_t nonce[crypto_stream_chacha20_ietf_NONCEBYTES];
++    uint8_t plaintext[4101], actual[4101], expected[4101];
++    for (size_t len = 0; len <= 4096; len++) {
++        randombytes_buf(key, sizeof(key));
++        randombytes_buf(nonce, sizeof(nonce));
++        randombytes_buf(plaintext, sizeof(plaintext));
++        const uint8_t *input = plaintext + (len & 3);
++        uint8_t *output = actual + (len & 3);
++        memset(actual, 0xa5, sizeof(actual));
++        if (crypto_stream_chacha20_ietf_xor(expected, input, len, nonce, key) ||
++            chacha20_ietf_datagram_xor(output, input, len, nonce, key) ||
++            memcmp(output, expected, len) ||
++            output[len] != 0xa5 ||
++            chacha20_ietf_datagram_xor(output, output, len, nonce, key) ||
++            memcmp(output, input, len)) {
++            fprintf(stderr, "ChaCha20-IETF mismatch at %zu bytes\n", len);
++            return 1;
++        }
++    }
++    puts("ChaCha20-IETF matches libsodium for all 4097 datagram sizes");
++    return 0;
++}
+--- /dev/null
++++ b/tests/test-ppbloom-compat.c
+@@ -0,0 +1,52 @@
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "ppbloom.h"
++
++int upstream_ppbloom_init(int n, double e);
++int upstream_ppbloom_check(const void *buffer, int len);
++int upstream_ppbloom_add(const void *buffer, int len);
++void upstream_ppbloom_free(void);
++
++static uint32_t random_state = UINT32_C(0x4f1bbcdc);
++
++static uint8_t
++next_byte(void)
++{
++    random_state ^= random_state << 13;
++    random_state ^= random_state >> 17;
++    random_state ^= random_state << 5;
++    return (uint8_t)random_state;
++}
++
++int
++main(void)
++{
++    if (upstream_ppbloom_init(128, 0.01) || ppbloom_init(128, 0.01))
++        return 2;
++
++    uint8_t last[32] = {0};
++    for (int i = 0; i < 5000; i++) {
++        uint8_t nonce[32];
++        int len = 8 + (i / 9) % 25;
++        if (i % 9 == 7) {
++            memcpy(nonce, last, len);
++        } else {
++            for (int j = 0; j < len; j++)
++                nonce[j] = next_byte();
++            memcpy(last, nonce, len);
++        }
++        int expected = upstream_ppbloom_check(nonce, len);
++        int actual = ppbloom_check(nonce, len);
++        if (expected != actual ||
++            upstream_ppbloom_add(nonce, len) != ppbloom_add(nonce, len)) {
++            fprintf(stderr, "Bloom filters differ at input %d\n", i);
++            return 1;
++        }
++    }
++    upstream_ppbloom_free();
++    ppbloom_free();
++    puts("UDP Bloom checks match the upstream filter through 5000 inputs and rotations");
++    return 0;
++}
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -83,6 +83,8 @@
+         ${SS_CRYPTO_SOURCE}
+         ${SS_PLUGIN_SOURCE}
+         )
++
++option(WITH_TUNNEL_OPENSSL_AES_GCM "Use OpenSSL EVP for AES-128-GCM in ss-tunnel" OFF)
+ 
+ # Apply -Werror only to project sources (not bundled submodules)
+ set(SS_WERROR_FLAGS -Werror)
+@@ -225,6 +227,11 @@
+ 
+ target_link_libraries(ss-server cork ipset ${DEPS} ${DEPS_CONNMARKTOS} ${DEPS_NFTABLES})
+ target_link_libraries(ss-tunnel cork ${DEPS})
++if (WITH_TUNNEL_OPENSSL_AES_GCM)
++    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
++    target_compile_definitions(ss-tunnel PRIVATE HAVE_TUNNEL_OPENSSL_AES_GCM)
++    target_link_libraries(ss-tunnel OpenSSL::Crypto)
++endif ()
+ target_link_libraries(ss-manager m bloom cork ${LIBEV} ${LIBUDNS})
+ target_link_libraries(ss-local cork ipset ${DEPS})
+ target_link_libraries(ss-redir cork ipset ${DEPS})
+--- a/src/crypto.h
++++ b/src/crypto.h
+@@ -108,6 +108,9 @@
+     uint64_t counter;
+     cipher_evp_t *evp;
+     aes256gcm_ctx *aes256gcm_ctx;
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++    struct evp_cipher_ctx_st *openssl_gcm;
++#endif
+     cipher_t *cipher;
+     buffer_t *chunk;
+     uint8_t salt[MAX_KEY_LENGTH];
+--- a/src/aead.c
++++ b/src/aead.c
+@@ -29,6 +29,11 @@
+ #include <time.h>
+ #include <stdio.h>
+ #include <assert.h>
++
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++#include <limits.h>
++#include <openssl/evp.h>
++#endif
+ 
+ #include <sodium.h>
+ #ifndef __MINGW32__
+@@ -148,6 +153,52 @@
+ #endif
+ };
+ 
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++static int
++aead_openssl_gcm(cipher_ctx_t *cipher_ctx, uint8_t *output, size_t *output_len,
++                 uint8_t *input, size_t input_len, const uint8_t *ad, size_t ad_len,
++                 const uint8_t *nonce, int enc)
++{
++    EVP_CIPHER_CTX *ctx = cipher_ctx->openssl_gcm;
++    size_t tag_len = cipher_ctx->cipher->tag_len;
++    int written = 0;
++    int final_len;
++    uint8_t final[EVP_MAX_BLOCK_LENGTH];
++
++    *output_len = 0;
++    if (!enc) {
++        if (input_len < tag_len) {
++            return CRYPTO_ERROR;
++        }
++        input_len -= tag_len;
++    }
++
++    if (input_len > INT_MAX || ad_len > INT_MAX
++        || EVP_CipherInit_ex(ctx, NULL, NULL, NULL, nonce, enc) != 1
++        || (ad_len != 0 && EVP_CipherUpdate(ctx, NULL, &written, ad, (int)ad_len) != 1)) {
++        return CRYPTO_ERROR;
++    }
++
++    if (EVP_CipherUpdate(ctx, output, &written, input, (int)input_len) != 1
++        || (!enc && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG,
++                                       (int)tag_len, input + input_len) != 1)
++        || EVP_CipherFinal_ex(ctx, final, &final_len) != 1
++        || final_len != 0 || written != (int)input_len) {
++        if (!enc) {
++            sodium_memzero(output, input_len);
++        }
++        return CRYPTO_ERROR;
++    }
++
++    if (enc && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG,
++                                   (int)tag_len, output + input_len) != 1) {
++        return CRYPTO_ERROR;
++    }
++    *output_len = input_len + (enc ? tag_len : 0);
++    return CRYPTO_OK;
++}
++#endif
++
+ static int
+ aead_cipher_encrypt(cipher_ctx_t *cipher_ctx,
+                     uint8_t *c,
+@@ -159,6 +210,11 @@
+                     uint8_t *n,
+                     uint8_t *k)
+ {
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++    if (cipher_ctx->openssl_gcm != NULL) {
++        return aead_openssl_gcm(cipher_ctx, c, clen, m, mlen, ad, adlen, n, 1);
++    }
++#endif
+     int err                      = CRYPTO_OK;
+     unsigned long long long_clen = 0;
+ 
+@@ -212,6 +268,11 @@
+                     uint8_t *ad, size_t adlen,
+                     uint8_t *n, uint8_t *k)
+ {
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++    if (cipher_ctx->openssl_gcm != NULL) {
++        return aead_openssl_gcm(cipher_ctx, p, plen, m, mlen, ad, adlen, n, 0);
++    }
++#endif
+     int err                      = CRYPTO_ERROR;
+     unsigned long long long_plen = 0;
+ 
+@@ -309,6 +370,16 @@
+ 
+     memset(cipher_ctx->nonce, 0, cipher_ctx->cipher->nonce_len);
+ 
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++    if (cipher_ctx->openssl_gcm != NULL) {
++        if (EVP_CipherInit_ex(cipher_ctx->openssl_gcm, EVP_aes_128_gcm(), NULL,
++                              cipher_ctx->skey, NULL, enc) != 1) {
++            FATAL("Cannot set OpenSSL AES-128-GCM key");
++        }
++        return;
++    }
++#endif
++
+     /* cipher that don't use mbed TLS, just return */
+     if (cipher_ctx->cipher->method >= CHACHA20POLY1305IETF) {
+         return;
+@@ -340,6 +411,16 @@
+     if (method >= CHACHA20POLY1305IETF) {
+         return;
+     }
++
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++    if (method == AES128GCM) {
++        cipher_ctx->openssl_gcm = EVP_CIPHER_CTX_new();
++        if (cipher_ctx->openssl_gcm == NULL) {
++            FATAL("Cannot allocate OpenSSL cipher context");
++        }
++        return;
++    }
++#endif
+ 
+     const char *ciphername = supported_aead_ciphers[method];
+ 
+@@ -395,6 +476,13 @@
+         return;
+     }
+ 
++#ifdef HAVE_TUNNEL_OPENSSL_AES_GCM
++    if (cipher_ctx->openssl_gcm != NULL) {
++        EVP_CIPHER_CTX_free(cipher_ctx->openssl_gcm);
++        return;
++    }
++#endif
++
+     if (cipher_ctx->aes256gcm_ctx != NULL) {
+         ss_aligned_free(cipher_ctx->aes256gcm_ctx);
+         return;
+@@ -470,6 +558,7 @@
+ 
+     if (ppbloom_check((void *)salt, salt_len) == 1) {
+         LOGE("crypto: AEAD: repeat salt detected");
++        aead_ctx_release(&cipher_ctx);
+         return CRYPTO_ERROR;
+     }
+ 

@@ -30,7 +30,11 @@ if [[ $version != v0 ]]; then
     patch -s -d "$source_dir" -p1 <"$patch_file"
 fi
 
-cmake -S "$source_dir" -B "$build/ninja" -G Ninja -DBUILD_TESTING=OFF
+cmake_options=(-DBUILD_TESTING=OFF)
+if [[ $version == v23 ]]; then
+    cmake_options+=(-DWITH_TUNNEL_OPENSSL_AES_GCM=ON)
+fi
+cmake -S "$source_dir" -B "$build/ninja" -G Ninja "${cmake_options[@]}"
 cmake --build "$build/ninja" --target ss-tunnel --parallel "$jobs"
 if [[ -f $source_dir/tests/test-chacha20-arm64.c ]]; then
     cc -O2 -Wall -Wextra -Werror -I "$source_dir/src" \
