@@ -7,7 +7,6 @@
      1.41%  ss-tunnel  libc.so.6         [.] malloc
      1.35%  ss-tunnel  libc.so.6         [.] cfree
      1.31%  ss-tunnel  ss-tunnel         [.] ev_run
-     1.23%  ss-tunnel  [unknown]         [k] 0xffffffc0000845d4
      1.14%  ss-tunnel  ss-tunnel         [.] server_recv_cb
      0.93%  ss-tunnel  ss-tunnel         [.] murmurhash2
      0.86%  ss-tunnel  ss-tunnel         [.] ev_timer_again

@@ -4,7 +4,6 @@
     12.72%  ss-tunnel  ss-tunnel         [.] bloom_check_add.part.0
      3.08%  ss-tunnel  ss-tunnel         [.] cache_lookup
      1.64%  ss-tunnel  ss-tunnel         [.] remote_recv_cb
-     1.51%  ss-tunnel  [unknown]         [k] 0xffffffc0000845d4
      1.51%  ss-tunnel  ss-tunnel         [.] ev_run
      1.49%  ss-tunnel  libc.so.6         [.] malloc
      1.32%  ss-tunnel  ss-tunnel         [.] server_recv_cb

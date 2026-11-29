@@ -11,7 +11,6 @@
      1.09%  ss-tunnel  [vdso]            [.] __kernel_clock_gettime
      1.08%  ss-tunnel  ss-tunnel         [.] server_recv_cb
      1.05%  ss-tunnel  libc.so.6         [.] cfree
-     1.02%  ss-tunnel  [unknown]         [k] 0xffffffc0000845d4
      0.94%  ss-tunnel  ss-tunnel         [.] epoll_poll
      0.85%  ss-tunnel  ss-tunnel         [.] stream_decrypt_all
      0.53%  ss-tunnel  libc.so.6         [.] __explicit_bzero_chk

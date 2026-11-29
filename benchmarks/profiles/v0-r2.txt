@@ -7,7 +7,6 @@
      1.39%  ss-tunnel  ss-tunnel         [.] murmurhash2
      1.32%  ss-tunnel  libc.so.6         [.] malloc
      1.32%  ss-tunnel  ss-tunnel         [.] server_recv_cb
-     1.31%  ss-tunnel  [unknown]         [k] 0xffffffc0000845d4
      1.20%  ss-tunnel  [vdso]            [.] __kernel_clock_gettime
      1.17%  ss-tunnel  libc.so.6         [.] cfree
      1.10%  ss-tunnel  ss-tunnel         [.] remote_recv_cb
@@ -22,3 +21,4 @@
      0.41%  ss-tunnel  ss-tunnel         [.] ev_feed_event
      0.40%  ss-tunnel  ss-tunnel         [.] cork_ip_init
      0.40%  ss-tunnel  ss-tunnel         [.] malloc@plt
+     0.37%  ss-tunnel  ss-tunnel         [.] stream_encrypt_all

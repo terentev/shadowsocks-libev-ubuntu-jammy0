@@ -1,0 +1,24 @@
+# Total Lost Samples: 0
+# Samples: 1K of event 'cycles:u'
+    34.09%  ss-tunnel  ss-tunnel         [.] chacha20_ietf_four_blocks
+    11.27%  ss-tunnel  ss-tunnel         [.] bloom_check_add.part.0
+     6.84%  ss-tunnel  ss-tunnel         [.] chacha20_encrypt_bytes.part.0
+     4.32%  ss-tunnel  ss-tunnel         [.] cache_lookup
+     2.52%  ss-tunnel  ss-tunnel         [.] ev_run
+     2.52%  ss-tunnel  ss-tunnel         [.] remote_recv_cb
+     2.51%  ss-tunnel  ss-tunnel         [.] server_recv_cb
+     1.75%  ss-tunnel  libc.so.6         [.] malloc
+     1.72%  ss-tunnel  [vdso]            [.] __kernel_clock_gettime
+     1.48%  ss-tunnel  libc.so.6         [.] cfree
+     1.45%  ss-tunnel  ss-tunnel         [.] ev_timer_again
+     1.39%  ss-tunnel  ss-tunnel         [.] murmurhash2
+     1.15%  ss-tunnel  ss-tunnel         [.] epoll_poll
+     0.86%  ss-tunnel  ss-tunnel         [.] ev_invoke_pending
+     0.74%  ss-tunnel  ss-tunnel         [.] crypto_stream_xor_packet.isra.0
+     0.71%  ss-tunnel  ss-tunnel         [.] stream_encrypt_all
+     0.62%  ss-tunnel  ss-tunnel         [.] cork_ip_init
+     0.59%  ss-tunnel  ss-tunnel         [.] cipher_ctx_set_nonce
+     0.51%  ss-tunnel  libc.so.6         [.] memcmp
+     0.50%  ss-tunnel  libc.so.6         [.] __explicit_bzero_chk
+     0.46%  ss-tunnel  ss-tunnel         [.] stream_ietf_ext_ref_xor_ic
+     0.45%  ss-tunnel  ss-tunnel         [.] sodium_memzero
