@@ -1,0 +1,16 @@
+# Total Lost Samples: 0
+# Samples: 307  of event 'cycles:u'
+    51.01%  ss-tunnel-v19  ss-tunnel-v19     [.] chacha20_ietf_datagram_xor.isra.0
+     8.73%  ss-tunnel-v19  ss-tunnel-v19     [.] ppbloom_add
+     5.23%  ss-tunnel-v19  ss-tunnel-v19     [.] chacha20_encrypt_bytes.part.0
+     2.58%  ss-tunnel-v19  ss-tunnel-v19     [.] ev_run
+     2.18%  ss-tunnel-v19  ss-tunnel-v19     [.] cache_lookup
+     1.65%  ss-tunnel-v19  ss-tunnel-v19     [.] epoll_poll
+     1.60%  ss-tunnel-v19  ss-tunnel-v19     [.] remote_recv_cb
+     1.39%  ss-tunnel-v19  ss-tunnel-v19     [.] ev_timer_again
+     1.33%  ss-tunnel-v19  libc.so.6         [.] sendto
+     1.02%  ss-tunnel-v19  libc.so.6         [.] clock_gettime
+     1.01%  ss-tunnel-v19  ss-tunnel-v19     [.] murmurhash2
+     0.97%  ss-tunnel-v19  ss-tunnel-v19     [.] server_recv_cb
+     0.97%  ss-tunnel-v19  ss-tunnel-v19     [.] ev_invoke_pending
+     0.92%  ss-tunnel-v19  ss-tunnel-v19     [.] stream_encrypt_all
