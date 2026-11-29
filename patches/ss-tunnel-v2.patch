@@ -1,0 +1,29 @@
+--- a/src/udprelay.c
++++ b/src/udprelay.c
+@@ -835,8 +835,10 @@
+         goto CLEAN_UP;
+     }
+ 
+-#if defined(MODULE_TUNNEL) || defined(MODULE_REDIR)
+-    // Construct packet
++#if defined(MODULE_TUNNEL)
++    buf->len -= len;
++    size_t payload_offset = len;
++#elif defined(MODULE_REDIR)
+     buf->len -= len;
+     memmove(buf->data, buf->data + len, buf->len);
+ #else
+@@ -946,7 +948,12 @@
+ #else
+     size_t remote_src_addr_len = get_sockaddr_len((struct sockaddr *)&remote_ctx->src_addr);
+ 
+-    int s = sendto(server_ctx->fd, buf->data, buf->len, 0,
++#ifdef MODULE_TUNNEL
++    const char *payload = buf->data + payload_offset;
++#else
++    const char *payload = buf->data;
++#endif
++    int s = sendto(server_ctx->fd, payload, buf->len, 0,
+                    (struct sockaddr *)&remote_ctx->src_addr, remote_src_addr_len);
+     if (s == -1 && !(errno == EAGAIN || errno == EWOULDBLOCK)) {
+         ERROR("[udp] remote_recv_sendto");

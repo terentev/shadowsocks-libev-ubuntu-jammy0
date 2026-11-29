@@ -1,0 +1,85 @@
+--- a/src/udprelay.c
++++ b/src/udprelay.c
+@@ -788,8 +788,12 @@
+     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
+     memset(&src_addr, 0, src_addr_len);
+ 
++#ifdef MODULE_TUNNEL
++    buffer_t *buf = &server_ctx->upstream_packet;
++#else
+     buffer_t *buf = ss_malloc(sizeof(buffer_t));
+     balloc(buf, buf_size);
++#endif
+ 
+     // recv
+     r = recvfrom(remote_ctx->fd, buf->data, buf_size, 0, (struct sockaddr *)&src_addr, &src_addr_len);
+@@ -961,8 +965,12 @@
+ 
+ CLEAN_UP:
+ 
++#ifdef MODULE_TUNNEL
++    return;
++#else
+     bfree(buf);
+     ss_free(buf);
++#endif
+ }
+ 
+ static void
+@@ -972,8 +980,12 @@
+     struct sockaddr_storage src_addr;
+     memset(&src_addr, 0, sizeof(struct sockaddr_storage));
+ 
++#ifdef MODULE_TUNNEL
++    buffer_t *buf = &server_ctx->client_packet;
++#else
+     buffer_t *buf = ss_malloc(sizeof(buffer_t));
+     balloc(buf, buf_size);
++#endif
+ 
+     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
+     unsigned int offset    = 0;
+@@ -1426,8 +1438,12 @@
+ #endif
+ 
+ CLEAN_UP:
++#ifdef MODULE_TUNNEL
++    return;
++#else
+     bfree(buf);
+     ss_free(buf);
++#endif
+ }
+ 
+ void
+@@ -1489,6 +1505,8 @@
+     server_ctx->remote_addr_len = remote_addr_len;
+ #ifdef MODULE_TUNNEL
+     server_ctx->tunnel_addr = tunnel_addr;
++    balloc(&server_ctx->client_packet, buf_size);
++    balloc(&server_ctx->upstream_packet, buf_size);
+ #endif
+ #endif
+ 
+@@ -1511,6 +1529,10 @@
+ #ifdef MODULE_LOCAL
+         free((char*) server_ctx->remote_addr);
+ #endif
++#ifdef MODULE_TUNNEL
++        bfree(&server_ctx->client_packet);
++        bfree(&server_ctx->upstream_packet);
++#endif
+         ss_free(server_ctx);
+         server_ctx_list[server_num] = NULL;
+     }
+--- a/src/udprelay.h
++++ b/src/udprelay.h
+@@ -60,6 +60,8 @@
+     int remote_addr_len;
+ #ifdef MODULE_TUNNEL
+     ss_addr_t tunnel_addr;
++    buffer_t client_packet;
++    buffer_t upstream_packet;
+ #endif
+ #endif
+ #ifdef MODULE_REMOTE

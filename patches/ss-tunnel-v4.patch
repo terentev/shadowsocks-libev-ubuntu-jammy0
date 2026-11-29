@@ -1,0 +1,16 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -177,6 +177,13 @@
+ endif ()
+ 
+ add_subdirectory(src)
++cmake_policy(SET CMP0069 NEW)
++include(CheckIPOSupported)
++check_ipo_supported(RESULT tunnel_ipo_supported OUTPUT tunnel_ipo_error)
++if(NOT tunnel_ipo_supported)
++    message(FATAL_ERROR "ss-tunnel LTO is unavailable: ${tunnel_ipo_error}")
++endif()
++set_property(TARGET ss-tunnel PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+ add_subdirectory(doc)
+ 
+ # Testing

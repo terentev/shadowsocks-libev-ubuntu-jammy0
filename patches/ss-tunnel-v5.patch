@@ -1,0 +1,110 @@
+--- a/src/stream.c
++++ b/src/stream.c
+@@ -303,37 +303,33 @@
+ int
+ stream_encrypt_all(buffer_t *plaintext, cipher_t *cipher, size_t capacity)
+ {
+-    cipher_ctx_t cipher_ctx;
+-    stream_ctx_init(cipher, &cipher_ctx, 1);
+-
+     size_t nonce_len = cipher->nonce_len;
+-    int err          = CRYPTO_OK;
++    int err = CRYPTO_OK;
+ 
+     static buffer_t tmp = { 0, 0, 0, NULL };
+     brealloc(&tmp, nonce_len + plaintext->len, capacity);
+     buffer_t *ciphertext = &tmp;
+     ciphertext->len = plaintext->len;
+-
+-    uint8_t *nonce = cipher_ctx.nonce;
+-    cipher_ctx_set_nonce(&cipher_ctx, nonce, nonce_len, 1);
+-    memcpy(ciphertext->data, nonce, nonce_len);
++    uint8_t *nonce = (uint8_t *)ciphertext->data;
++    uint8_t *output = nonce + nonce_len;
++
++    if (cipher->method >= SALSA20) {
++        rand_bytes(nonce, nonce_len);
++        err = crypto_stream_xor_ic(output, (const uint8_t *)plaintext->data,
++                                   plaintext->len, nonce, 0, cipher->key, cipher->method);
++    } else {
++        cipher_ctx_t cipher_ctx;
++        stream_ctx_init(cipher, &cipher_ctx, 1);
++        cipher_ctx_set_nonce(&cipher_ctx, cipher_ctx.nonce, nonce_len, 1);
++        memcpy(nonce, cipher_ctx.nonce, nonce_len);
++        err = cipher_ctx_update(&cipher_ctx, output, &ciphertext->len,
++                                (const uint8_t *)plaintext->data, plaintext->len);
++        stream_ctx_release(&cipher_ctx);
++    }
+ 
+ #ifdef MODULE_REMOTE
+-    ppbloom_add((void *)nonce, nonce_len);
+-#endif
+-
+-    if (cipher->method >= SALSA20) {
+-        crypto_stream_xor_ic((uint8_t *)(ciphertext->data + nonce_len),
+-                             (const uint8_t *)plaintext->data, (uint64_t)(plaintext->len),
+-                             (const uint8_t *)nonce,
+-                             0, cipher->key, cipher->method);
+-    } else {
+-        err = cipher_ctx_update(&cipher_ctx, (uint8_t *)(ciphertext->data + nonce_len),
+-                                &ciphertext->len, (const uint8_t *)plaintext->data,
+-                                plaintext->len);
+-    }
+-
+-    stream_ctx_release(&cipher_ctx);
++    ppbloom_add(nonce, nonce_len);
++#endif
+ 
+     if (err)
+         return CRYPTO_ERROR;
+@@ -444,36 +440,29 @@
+         return CRYPTO_ERROR;
+     }
+ 
+-    cipher_ctx_t cipher_ctx;
+-    stream_ctx_init(cipher, &cipher_ctx, 0);
++    uint8_t *nonce = (uint8_t *)ciphertext->data;
++    if (ppbloom_check(nonce, nonce_len) == 1) {
++        LOGE("crypto: stream: repeat IV detected");
++        return CRYPTO_ERROR;
++    }
+ 
+     static buffer_t tmp = { 0, 0, 0, NULL };
+     brealloc(&tmp, ciphertext->len, capacity);
+     buffer_t *plaintext = &tmp;
+     plaintext->len = ciphertext->len - nonce_len;
+-
+-    uint8_t *nonce = cipher_ctx.nonce;
+-    memcpy(nonce, ciphertext->data, nonce_len);
+-
+-    if (ppbloom_check((void *)nonce, nonce_len) == 1) {
+-        LOGE("crypto: stream: repeat IV detected");
+-        return CRYPTO_ERROR;
+-    }
+-
+-    cipher_ctx_set_nonce(&cipher_ctx, nonce, nonce_len, 0);
++    const uint8_t *input = nonce + nonce_len;
+ 
+     if (cipher->method >= SALSA20) {
+-        crypto_stream_xor_ic((uint8_t *)plaintext->data,
+-                             (const uint8_t *)(ciphertext->data + nonce_len),
+-                             (uint64_t)(ciphertext->len - nonce_len),
+-                             (const uint8_t *)nonce, 0, cipher->key, cipher->method);
++        err = crypto_stream_xor_ic((uint8_t *)plaintext->data, input, plaintext->len,
++                                   nonce, 0, cipher->key, cipher->method);
+     } else {
++        cipher_ctx_t cipher_ctx;
++        stream_ctx_init(cipher, &cipher_ctx, 0);
++        cipher_ctx_set_nonce(&cipher_ctx, nonce, nonce_len, 0);
+         err = cipher_ctx_update(&cipher_ctx, (uint8_t *)plaintext->data, &plaintext->len,
+-                                (const uint8_t *)(ciphertext->data + nonce_len),
+-                                ciphertext->len - nonce_len);
+-    }
+-
+-    stream_ctx_release(&cipher_ctx);
++                                input, ciphertext->len - nonce_len);
++        stream_ctx_release(&cipher_ctx);
++    }
+ 
+     if (err)
+         return CRYPTO_ERROR;
