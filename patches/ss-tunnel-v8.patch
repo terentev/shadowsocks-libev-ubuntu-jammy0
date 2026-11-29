@@ -1,0 +1,32 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -177,6 +177,13 @@
+ endif ()
+ 
+ add_subdirectory(src)
++cmake_policy(SET CMP0069 NEW)
++include(CheckIPOSupported)
++check_ipo_supported(RESULT tunnel_ipo_supported OUTPUT tunnel_ipo_error)
++if(NOT tunnel_ipo_supported)
++    message(FATAL_ERROR "ss-tunnel LTO is unavailable: ${tunnel_ipo_error}")
++endif()
++set_property(TARGET ss-tunnel PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+ add_subdirectory(doc)
+ 
+ # Testing
+--- a/src/cache.c
++++ b/src/cache.c
+@@ -217,9 +217,11 @@
+ 
+     HASH_FIND(hh, cache->entries, key, key_len, tmp);
+     if (tmp) {
+-        HASH_DELETE(hh, cache->entries, tmp);
+         tmp->ts = ev_time();
+-        HASH_ADD_KEYPTR(hh, cache->entries, tmp->key, key_len, tmp);
++        if (tmp->hh.next != NULL) {
++            HASH_DELETE(hh, cache->entries, tmp);
++            HASH_ADD_KEYPTR(hh, cache->entries, tmp->key, key_len, tmp);
++        }
+         *dirty_hack = tmp->data;
+     } else {
+         *dirty_hack = result = NULL;

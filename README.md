@@ -57,7 +57,15 @@ bash scripts/deploy.sh v0
 
 Скрипт сохраняет исходную копию в `/root/cg/ss-tunnel-original`. Он останавливает init-сервис, удаляет старый PID-файл, атомарно заменяет `/usr/bin/ss-tunnel`, запускает сервис и проверяет PID. При ошибке установки скрипт восстанавливает предыдущий бинарник. Для возврата к первой сохранённой копии запустите `bash scripts/deploy.sh original`. На ASUS `/root/cg` и `/usr/bin` должны находиться на одной файловой системе.
 
-Чтобы установить опубликованный бинарник, проверьте суммы командой `(cd versions && sha256sum -c SHA256SUMS)`, скопируйте нужную версию в `/root/ss-tunnel` через `install -m 0755` и запустите скрипт установки.
+Для установки готового бинарника из GitHub выполните следующие команды внутри chroot. В переменной `version` укажите нужную версию.
+
+```sh
+version=v0
+(cd versions && sha256sum -c SHA256SUMS)
+install -d -m 0755 /root/ss-tunnel
+install -m 0755 "versions/ss-tunnel-$version" "/root/ss-tunnel/ss-tunnel-$version"
+bash scripts/deploy.sh "$version"
+```
 
 ## Измерения
 
@@ -87,6 +95,7 @@ speedtest -s 44898 --format=json
 | v5 | v0 | Упрощённые UDP-операции ChaCha20/Salsa20 | 1 | 174.66 | +9.1% | 54.80 | -28.1% | 43.06 | -4.4% |
 | v6 | v4 | Четыре блока ChaCha20-IETF за проход через ARM64 NEON | 1 | 31.20 | -80.5% | 55.74 | -26.9% | 46.07 | +2.3% |
 | v7 | v4 | Одна пара хешей на проверку двух Bloom-фильтров | 1 | 107.65 | -32.8% | 58.96 | -22.7% | 47.82 | +6.1% |
+| v8 | v4 | Последний элемент кэша UDP не переставляется | 1 | 177.91 | +11.1% | 82.85 | +8.6% | 43.76 | -2.9% |
 
 [Данные замеров](benchmarks/measurements.csv) и [сводки perf](benchmarks/profiles).
 
