@@ -1,0 +1,242 @@
+{
+  "windows": [
+    {
+      "samples": 1499,
+      "cpu_ms": 3913.08,
+      "dso_pct": {
+        "[kernel.kallsyms]": 68.25,
+        "libcrypto.so.3": 18.35,
+        "ss-tunnel": 10.61,
+        "libc.so.6": 1.07,
+        "libev.so.4.0.0": 1.0,
+        "libbloom.so.1.6": 0.4,
+        "[vdso]": 0.2,
+        "libsodium.so.23.3.0": 0.13
+      },
+      "self_pct": {
+        "app ppbloom_add_hash": 6.8,
+        "kernel ipt_do_table": 5.67,
+        "kernel queue_work_on": 4.14,
+        "kernel _raw_spin_unlock_irqrestore": 2.8,
+        "kernel bdmf_sysb_recycle": 2.47,
+        "kernel nf_iterate": 2.0,
+        "kernel __copy_from_user": 1.87,
+        "kernel __local_bh_enable_ip": 1.6,
+        "kernel wg_packet_receive": 1.53,
+        "kernel __copy_to_user": 1.33,
+        "kernel blog_put": 1.33,
+        "app ppbloom_check_hash": 1.27,
+        "kernel nf_conntrack_in": 1.27,
+        "kernel __rcu_read_unlock": 1.13,
+        "kernel __netif_receive_skb_core": 1.0,
+        "kernel rw_copy_check_uvector": 0.87,
+        "kernel __ip_make_skb": 0.8,
+        "kernel copy_msghdr_from_user": 0.8,
+        "kernel __ip_append_data.isra.1": 0.8,
+        "kernel __dev_queue_xmit": 0.8,
+        "kernel hash_conntrack_raw": 0.73,
+        "kernel ip_finish_output": 0.73,
+        "kernel __udp4_lib_lookup": 0.67,
+        "kernel __rcu_read_lock": 0.67,
+        "kernel __nf_conntrack_find_get": 0.67,
+        "kernel udp_sendmsg": 0.67,
+        "kernel __ip_route_output_key": 0.67,
+        "kernel memset": 0.6,
+        "kernel nf_hook_slow": 0.6,
+        "kernel __udp4_lib_rcv": 0.6,
+        "kernel udp_recvmsg": 0.6,
+        "app remote_recv_cb": 0.53,
+        "kernel enqueue_to_backlog": 0.53,
+        "kernel ___sys_sendmsg": 0.53,
+        "kernel dev_hard_start_xmit": 0.53
+      },
+      "stack_pct": {
+        "sendmmsg": 53.57,
+        "udp_sendmsg": 51.9,
+        "interrupt": 19.28,
+        "chacha_wrapper": 18.95,
+        "recvmmsg": 11.14,
+        "udp_recvmsg": 8.74,
+        "ipt_do_table": 6.47,
+        "nf_conntrack_in": 3.8,
+        "ep_poll": 1.8,
+        "sendto": 0.8
+      },
+      "kernel_by_syscall_pct": {
+        "sys_sendmmsg": 53.57,
+        "sys_recvmmsg": 11.14,
+        "sys_epoll_wait": 1.8,
+        "other": 0.93,
+        "sys_sendto": 0.8
+      },
+      "libcrypto_by_caller_pct": {
+        "EVP_EncryptUpdate": 15.14
+      },
+      "callback_pct": {
+        "remote_recv_cb": 96.33,
+        "server_recv_cb": 0.2
+      },
+      "start": 19.021,
+      "end": 30.031
+    },
+    {
+      "samples": 1146,
+      "cpu_ms": 3014.4,
+      "dso_pct": {
+        "[kernel.kallsyms]": 67.98,
+        "libcrypto.so.3": 24.78,
+        "ss-tunnel": 3.14,
+        "libc.so.6": 2.27,
+        "libev.so.4.0.0": 0.96,
+        "[vdso]": 0.52,
+        "libsodium.so.23.3.0": 0.35
+      },
+      "self_pct": {
+        "kernel _raw_spin_unlock_irqrestore": 12.74,
+        "kernel do_csum": 5.67,
+        "kernel ipt_do_table": 5.24,
+        "kernel nbuff_flush": 2.27,
+        "kernel __enet_xmit": 2.18,
+        "kernel __copy_from_user": 1.66,
+        "kernel __copy_to_user": 1.57,
+        "kernel __ip_make_skb": 1.22,
+        "kernel rdpa_cpu_tx_port_enet_or_dsl_wan": 1.13,
+        "kernel memset": 1.05,
+        "kernel nf_iterate": 1.05,
+        "kernel __local_bh_enable_ip": 0.87,
+        "kernel udp_sendmsg": 0.87,
+        "kernel copy_msghdr_from_user": 0.79,
+        "app [unknown]": 0.79,
+        "kernel ip_finish_output": 0.79,
+        "kernel udp_recvmsg": 0.7,
+        "kernel __dev_queue_xmit": 0.7,
+        "kernel dev_hard_start_xmit": 0.61,
+        "kernel skb_release_head_state": 0.61,
+        "kernel alloc_skb_with_frags": 0.61,
+        "kernel bcm_sw_gso_xmit": 0.61,
+        "kernel udp_send_skb": 0.61,
+        "kernel nf_conntrack_in": 0.61,
+        "kernel ip_output": 0.52,
+        "kernel kfree": 0.52,
+        "kernel ___sys_recvmsg": 0.52,
+        "kernel copy_from_iter_nocache": 0.52,
+        "app stream_encrypt_all_with_nonce": 0.52,
+        "kernel iptable_mangle_hook": 0.52,
+        "kernel __nf_conntrack_find_get": 0.52,
+        "kernel sock_alloc_send_pskb": 0.44,
+        "kernel kmem_cache_alloc": 0.44,
+        "kernel enet_xmit": 0.44,
+        "kernel __alloc_skb": 0.44
+      },
+      "stack_pct": {
+        "udp_sendmsg": 47.21,
+        "sendmmsg": 46.68,
+        "chacha_wrapper": 25.31,
+        "recvmmsg": 6.63,
+        "ipt_do_table": 5.85,
+        "udp_recvmsg": 4.28,
+        "nf_conntrack_in": 3.14,
+        "sendto": 2.88,
+        "interrupt": 2.18,
+        "ep_poll": 0.96
+      },
+      "kernel_by_syscall_pct": {
+        "sys_sendmmsg": 46.68,
+        "other": 10.82,
+        "sys_recvmmsg": 6.63,
+        "sys_sendto": 2.88,
+        "sys_epoll_wait": 0.96
+      },
+      "libcrypto_by_caller_pct": {
+        "EVP_EncryptUpdate": 21.55,
+        "EVP_EncryptInit_ex": 0.09
+      },
+      "callback_pct": {
+        "server_recv_cb": 96.86,
+        "remote_recv_cb": 0.35
+      },
+      "start": 38.04,
+      "end": 49.05
+    }
+  ],
+  "threshold_ms_per_s": 50,
+  "active": {
+    "samples": 2645,
+    "cpu_ms": 6927.48,
+    "dso_pct": {
+      "[kernel.kallsyms]": 68.13,
+      "libcrypto.so.3": 21.13,
+      "ss-tunnel": 7.37,
+      "libc.so.6": 1.59,
+      "libev.so.4.0.0": 0.98,
+      "[vdso]": 0.34,
+      "libbloom.so.1.6": 0.23,
+      "libsodium.so.23.3.0": 0.23
+    },
+    "self_pct": {
+      "kernel _raw_spin_unlock_irqrestore": 7.11,
+      "kernel ipt_do_table": 5.48,
+      "app ppbloom_add_hash": 3.89,
+      "kernel do_csum": 2.68,
+      "kernel queue_work_on": 2.38,
+      "kernel __copy_from_user": 1.78,
+      "kernel nf_iterate": 1.59,
+      "kernel __copy_to_user": 1.44,
+      "kernel bdmf_sysb_recycle": 1.4,
+      "kernel __local_bh_enable_ip": 1.29,
+      "kernel __ip_make_skb": 0.98,
+      "kernel nf_conntrack_in": 0.98,
+      "kernel nbuff_flush": 0.98,
+      "kernel __enet_xmit": 0.95,
+      "kernel wg_packet_receive": 0.87,
+      "kernel __rcu_read_unlock": 0.83,
+      "kernel copy_msghdr_from_user": 0.79,
+      "kernel memset": 0.79,
+      "kernel ip_finish_output": 0.76,
+      "kernel udp_sendmsg": 0.76,
+      "kernel blog_put": 0.76,
+      "kernel __dev_queue_xmit": 0.76,
+      "app ppbloom_check_hash": 0.72,
+      "kernel __ip_append_data.isra.1": 0.64,
+      "kernel udp_recvmsg": 0.64,
+      "kernel __nf_conntrack_find_get": 0.6,
+      "kernel rw_copy_check_uvector": 0.6,
+      "kernel __netif_receive_skb_core": 0.57,
+      "kernel hash_conntrack_raw": 0.57,
+      "app [unknown]": 0.57,
+      "kernel dev_hard_start_xmit": 0.57,
+      "kernel ip_output": 0.49,
+      "kernel ___sys_sendmsg": 0.49,
+      "kernel __rcu_read_lock": 0.49,
+      "kernel iptable_mangle_hook": 0.49
+    },
+    "stack_pct": {
+      "sendmmsg": 50.59,
+      "udp_sendmsg": 49.87,
+      "chacha_wrapper": 21.7,
+      "interrupt": 11.87,
+      "recvmmsg": 9.19,
+      "udp_recvmsg": 6.81,
+      "ipt_do_table": 6.2,
+      "nf_conntrack_in": 3.52,
+      "sendto": 1.7,
+      "ep_poll": 1.44
+    },
+    "kernel_by_syscall_pct": {
+      "sys_sendmmsg": 50.59,
+      "sys_recvmmsg": 9.19,
+      "other": 5.22,
+      "sys_sendto": 1.7,
+      "sys_epoll_wait": 1.44
+    },
+    "libcrypto_by_caller_pct": {
+      "EVP_EncryptUpdate": 17.92,
+      "EVP_EncryptInit_ex": 0.04
+    },
+    "callback_pct": {
+      "remote_recv_cb": 54.74,
+      "server_recv_cb": 42.08
+    }
+  },
+  "capture_samples": 2793
+}
