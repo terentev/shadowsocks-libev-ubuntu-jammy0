@@ -1,0 +1,1779 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 52ff13e..f8452fc 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -177,6 +177,13 @@ target_link_libraries(ipset cork bloom)
+ endif ()
+ 
+ add_subdirectory(src)
++cmake_policy(SET CMP0069 NEW)
++include(CheckIPOSupported)
++check_ipo_supported(RESULT tunnel_ipo_supported OUTPUT tunnel_ipo_error)
++if(NOT tunnel_ipo_supported)
++    message(FATAL_ERROR "ss-tunnel LTO is unavailable: ${tunnel_ipo_error}")
++endif()
++set_property(TARGET ss-tunnel PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+ add_subdirectory(doc)
+ 
+ # Testing
+diff --git a/cmake/config.h.cmake b/cmake/config.h.cmake
+index 8221651..a00f83a 100644
+--- a/cmake/config.h.cmake
++++ b/cmake/config.h.cmake
+@@ -107,6 +107,8 @@
+ 
+ /* Define to 1 if you have the `socket' function. */
+ #cmakedefine HAVE_SOCKET 1
++#cmakedefine HAVE_RECVMMSG 1
++#cmakedefine HAVE_SENDMMSG 1
+ 
+ /* Define to 1 if you have the <stdint.h> header file. */
+ #cmakedefine HAVE_STDINT_H 1
+diff --git a/cmake/configure.cmake b/cmake/configure.cmake
+index 2c2d915..8661259 100644
+--- a/cmake/configure.cmake
++++ b/cmake/configure.cmake
+@@ -67,6 +67,8 @@ check_function_exists(setresuid HAVE_SETRESUID)
+ check_function_exists(setreuid HAVE_SETREUID)
+ check_function_exists(setrlimit HAVE_SETRLIMIT)
+ check_function_exists(socket HAVE_SOCKET)
++check_symbol_exists(recvmmsg sys/socket.h HAVE_RECVMMSG)
++check_symbol_exists(sendmmsg sys/socket.h HAVE_SENDMMSG)
+ 
+ check_include_files(stdint.h HAVE_STDINT_H)
+ check_include_files(stdlib.h HAVE_STDLIB_H)
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 80503cb..31edb39 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -225,6 +225,13 @@ target_include_directories(shadowsocks-libev PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+ 
+ target_link_libraries(ss-server cork ipset ${DEPS} ${DEPS_CONNMARKTOS} ${DEPS_NFTABLES})
+ target_link_libraries(ss-tunnel cork ${DEPS})
++option(WITH_TUNNEL_OPENSSL_CHACHA20 "Use OpenSSL EVP for ChaCha20-IETF UDP in ss-tunnel" OFF)
++if (WITH_TUNNEL_OPENSSL_CHACHA20)
++    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
++    target_sources(ss-tunnel PRIVATE udp_chacha20.c)
++    target_compile_definitions(ss-tunnel PRIVATE SS_TUNNEL_OPENSSL_CHACHA20)
++    target_link_libraries(ss-tunnel OpenSSL::Crypto)
++endif ()
+ target_link_libraries(ss-manager m bloom cork ${LIBEV} ${LIBUDNS})
+ target_link_libraries(ss-local cork ipset ${DEPS})
+ target_link_libraries(ss-redir cork ipset ${DEPS})
+diff --git a/src/aead.c b/src/aead.c
+index 44a49db..020bc0c 100644
+--- a/src/aead.c
++++ b/src/aead.c
+@@ -369,8 +369,8 @@ aead_cipher_ctx_init(cipher_ctx_t *cipher_ctx, int method, int enc)
+ #endif
+ }
+ 
+-void
+-aead_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
++static void
++aead_ctx_init_with_salt(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc, const uint8_t *salt)
+ {
+     sodium_memzero(cipher_ctx, sizeof(cipher_ctx_t));
+     cipher_ctx->cipher = cipher;
+@@ -378,10 +378,20 @@ aead_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
+     aead_cipher_ctx_init(cipher_ctx, cipher->method, enc);
+ 
+     if (enc) {
+-        rand_bytes(cipher_ctx->salt, cipher->key_len);
++        if (salt == NULL) {
++            rand_bytes(cipher_ctx->salt, cipher->key_len);
++        } else {
++            memcpy(cipher_ctx->salt, salt, cipher->key_len);
++        }
+     }
+ }
+ 
++void
++aead_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
++{
++    aead_ctx_init_with_salt(cipher, cipher_ctx, enc, NULL);
++}
++
+ void
+ aead_ctx_release(cipher_ctx_t *cipher_ctx)
+ {
+@@ -406,9 +416,15 @@ aead_ctx_release(cipher_ctx_t *cipher_ctx)
+ 
+ int
+ aead_encrypt_all(buffer_t *plaintext, cipher_t *cipher, size_t capacity)
++{
++    return aead_encrypt_all_with_salt(plaintext, cipher, capacity, NULL);
++}
++
++int
++aead_encrypt_all_with_salt(buffer_t *plaintext, cipher_t *cipher, size_t capacity, const uint8_t *salt)
+ {
+     cipher_ctx_t cipher_ctx;
+-    aead_ctx_init(cipher, &cipher_ctx, 1);
++    aead_ctx_init_with_salt(cipher, &cipher_ctx, 1, salt);
+ 
+     size_t salt_len = cipher->key_len;
+     size_t tag_len  = cipher->tag_len;
+@@ -470,6 +486,7 @@ aead_decrypt_all(buffer_t *ciphertext, cipher_t *cipher, size_t capacity)
+ 
+     if (ppbloom_check((void *)salt, salt_len) == 1) {
+         LOGE("crypto: AEAD: repeat salt detected");
++        aead_ctx_release(&cipher_ctx);
+         return CRYPTO_ERROR;
+     }
+ 
+diff --git a/src/aead.h b/src/aead.h
+index 3f2408f..334b5d8 100644
+--- a/src/aead.h
++++ b/src/aead.h
+@@ -34,6 +34,7 @@
+ #endif
+ 
+ int aead_encrypt_all(buffer_t *, cipher_t *, size_t);
++int aead_encrypt_all_with_salt(buffer_t *, cipher_t *, size_t, const uint8_t *);
+ int aead_decrypt_all(buffer_t *, cipher_t *, size_t);
+ 
+ int aead_encrypt(buffer_t *, cipher_ctx_t *, size_t);
+diff --git a/src/cache.c b/src/cache.c
+index 3fdf51d..18792a7 100644
+--- a/src/cache.c
++++ b/src/cache.c
+@@ -217,9 +217,11 @@ cache_lookup(struct cache *cache, char *key, size_t key_len, void *result)
+ 
+     HASH_FIND(hh, cache->entries, key, key_len, tmp);
+     if (tmp) {
+-        HASH_DELETE(hh, cache->entries, tmp);
+         tmp->ts = ev_time();
+-        HASH_ADD_KEYPTR(hh, cache->entries, tmp->key, key_len, tmp);
++        if (tmp->hh.next != NULL) {
++            HASH_DELETE(hh, cache->entries, tmp);
++            HASH_ADD_KEYPTR(hh, cache->entries, tmp->key, key_len, tmp);
++        }
+         *dirty_hack = tmp->data;
+     } else {
+         *dirty_hack = result = NULL;
+diff --git a/src/chacha20_arm64.h b/src/chacha20_arm64.h
+new file mode 100644
+index 0000000..e73fe9e
+--- /dev/null
++++ b/src/chacha20_arm64.h
+@@ -0,0 +1,157 @@
++/*
++ * Four-block ChaCha20-IETF for little-endian AArch64.
++ * The state, counter and twenty rounds follow RFC 8439.
++ */
++#ifndef SS_CHACHA20_ARM64_H
++#define SS_CHACHA20_ARM64_H
++
++#include <arm_neon.h>
++#include <stdint.h>
++#include <string.h>
++#include <sodium.h>
++
++static inline uint32_t
++chacha_load32(const uint8_t *input)
++{
++    uint32_t value;
++    memcpy(&value, input, sizeof(value));
++    return value;
++}
++
++#define CHACHA_ROTATE(x, n) vsriq_n_u32(vshlq_n_u32((x), (n)), (x), 32 - (n))
++#define CHACHA_QUARTER(a, b, c, d) do {           \
++    (a) = vaddq_u32((a), (b));                    \
++    (d) = CHACHA_ROTATE(veorq_u32((d), (a)), 16); \
++    (c) = vaddq_u32((c), (d));                    \
++    (b) = CHACHA_ROTATE(veorq_u32((b), (c)), 12); \
++    (a) = vaddq_u32((a), (b));                    \
++    (d) = CHACHA_ROTATE(veorq_u32((d), (a)), 8);  \
++    (c) = vaddq_u32((c), (d));                    \
++    (b) = CHACHA_ROTATE(veorq_u32((b), (c)), 7);  \
++} while (0)
++
++static inline void
++chacha_xor16(uint8_t *output, const uint8_t *input, uint64x2_t words)
++{
++    vst1q_u8(output, veorq_u8(vreinterpretq_u8_u64(words), vld1q_u8(input)));
++}
++
++static inline void
++chacha_store_rows(uint8_t *output, const uint8_t *input, const uint32x4_t *x)
++{
++    uint64x2_t ab02 = vreinterpretq_u64_u32(vzip1q_u32(x[0], x[1]));
++    uint64x2_t cd02 = vreinterpretq_u64_u32(vzip1q_u32(x[2], x[3]));
++    uint64x2_t ab13 = vreinterpretq_u64_u32(vzip2q_u32(x[0], x[1]));
++    uint64x2_t cd13 = vreinterpretq_u64_u32(vzip2q_u32(x[2], x[3]));
++
++    chacha_xor16(output,       input,       vzip1q_u64(ab02, cd02));
++    chacha_xor16(output + 64,  input + 64,  vzip2q_u64(ab02, cd02));
++    chacha_xor16(output + 128, input + 128, vzip1q_u64(ab13, cd13));
++    chacha_xor16(output + 192, input + 192, vzip2q_u64(ab13, cd13));
++}
++
++static inline __attribute__((always_inline)) void
++chacha20_ietf_four_blocks(uint8_t *output, const uint8_t *input,
++                          const uint32x4_t initial[16])
++{
++    uint32x4_t x[16];
++    memcpy(x, initial, sizeof(x));
++    for (int round = 0; round < 10; round++) {
++        CHACHA_QUARTER(x[0], x[4], x[8],  x[12]);
++        CHACHA_QUARTER(x[1], x[5], x[9],  x[13]);
++        CHACHA_QUARTER(x[2], x[6], x[10], x[14]);
++        CHACHA_QUARTER(x[3], x[7], x[11], x[15]);
++        CHACHA_QUARTER(x[0], x[5], x[10], x[15]);
++        CHACHA_QUARTER(x[1], x[6], x[11], x[12]);
++        CHACHA_QUARTER(x[2], x[7], x[8],  x[13]);
++        CHACHA_QUARTER(x[3], x[4], x[9],  x[14]);
++    }
++
++#pragma GCC unroll 16
++    for (int i = 0; i < 16; i++)
++        x[i] = vaddq_u32(x[i], initial[i]);
++
++#pragma GCC unroll 4
++    for (int i = 0; i < 4; i++)
++        chacha_store_rows(output + i * 16, input + i * 16, x + i * 4);
++}
++
++static inline void
++chacha20_ietf_one_block(uint8_t *output, const uint8_t *input,
++                        const uint8_t *nonce, uint32_t counter, const uint8_t *key)
++{
++    static const uint32_t constants[4] = {
++        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
++    };
++    uint32_t counter_nonce[4] = { counter, 0, 0, 0 };
++    memcpy(counter_nonce + 1, nonce, 12);
++
++    const uint32x4_t initial_a = vld1q_u32(constants);
++    const uint32x4_t initial_b = vreinterpretq_u32_u8(vld1q_u8(key));
++    const uint32x4_t initial_c = vreinterpretq_u32_u8(vld1q_u8(key + 16));
++    const uint32x4_t initial_d = vld1q_u32(counter_nonce);
++    uint32x4_t a = initial_a, b = initial_b, c = initial_c, d = initial_d;
++
++    for (int round = 0; round < 10; round++) {
++        CHACHA_QUARTER(a, b, c, d);
++        // Align the four diagonal quarter-rounds with the vector lanes.
++        b = vextq_u32(b, b, 1);
++        c = vextq_u32(c, c, 2);
++        d = vextq_u32(d, d, 3);
++        CHACHA_QUARTER(a, b, c, d);
++        b = vextq_u32(b, b, 3);
++        c = vextq_u32(c, c, 2);
++        d = vextq_u32(d, d, 1);
++    }
++
++    chacha_xor16(output, input, vreinterpretq_u64_u32(vaddq_u32(a, initial_a)));
++    chacha_xor16(output + 16, input + 16, vreinterpretq_u64_u32(vaddq_u32(b, initial_b)));
++    chacha_xor16(output + 32, input + 32, vreinterpretq_u64_u32(vaddq_u32(c, initial_c)));
++    chacha_xor16(output + 48, input + 48, vreinterpretq_u64_u32(vaddq_u32(d, initial_d)));
++}
++
++static int
++chacha20_ietf_datagram_xor(uint8_t *output, const uint8_t *input, size_t len,
++                           const uint8_t *nonce, const uint8_t *key)
++{
++    uint32_t counter = 0;
++    if (len >= 256) {
++
++        static const uint32_t constants[4] = {
++            0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
++        };
++        static const uint32_t lanes[4] = { 0, 1, 2, 3 };
++        uint32x4_t initial[16];
++        for (int i = 0; i < 4; i++)
++            initial[i] = vdupq_n_u32(constants[i]);
++        for (int i = 0; i < 8; i++)
++            initial[4 + i] = vdupq_n_u32(chacha_load32(key + i * 4));
++        initial[12] = vld1q_u32(lanes);
++        for (int i = 0; i < 3; i++)
++            initial[13 + i] = vdupq_n_u32(chacha_load32(nonce + i * 4));
++
++        do {
++            chacha20_ietf_four_blocks(output, input, initial);
++            initial[12] = vaddq_u32(initial[12], vdupq_n_u32(4));
++            counter += 4;
++            output += 256;
++            input += 256;
++            len -= 256;
++        } while (len >= 256);
++    }
++
++    if (len >= 64 && len < 128) {
++        chacha20_ietf_one_block(output, input, nonce, counter, key);
++        ++counter;
++        output += 64;
++        input += 64;
++        len -= 64;
++    }
++    if (len > 0)
++        return crypto_stream_chacha20_ietf_xor_ic(output, input, len, nonce, counter, key);
++    return 0;
++}
++
++#undef CHACHA_ROTATE
++#undef CHACHA_QUARTER
++#endif
+diff --git a/src/crypto.c b/src/crypto.c
+index 76c426b..42535d9 100644
+--- a/src/crypto.c
++++ b/src/crypto.c
+@@ -164,6 +164,10 @@ crypto_init(const char *password, const char *key, const char *method)
+             crypto_t tmp     = {
+                 .cipher      = cipher,
+                 .encrypt_all = &stream_encrypt_all,
++#if defined(MODULE_TUNNEL)
++                .encrypt_all_with_random = &stream_encrypt_all_with_nonce,
++                .udp_random_len = strcmp(method, "chacha20-ietf") == 0 ? cipher->nonce_len : 0,
++#endif
+                 .decrypt_all = &stream_decrypt_all,
+                 .encrypt     = &stream_encrypt,
+                 .decrypt     = &stream_decrypt,
+@@ -187,6 +191,8 @@ crypto_init(const char *password, const char *key, const char *method)
+             crypto_t tmp     = {
+                 .cipher      = cipher,
+                 .encrypt_all = &aead_encrypt_all,
++                .encrypt_all_with_random = &aead_encrypt_all_with_salt,
++                .udp_random_len = cipher->key_len,
+                 .decrypt_all = &aead_decrypt_all,
+                 .encrypt     = &aead_encrypt,
+                 .decrypt     = &aead_decrypt,
+diff --git a/src/crypto.h b/src/crypto.h
+index eb2d184..1ea9409 100644
+--- a/src/crypto.h
++++ b/src/crypto.h
+@@ -119,6 +119,8 @@ typedef struct crypto {
+     cipher_t *cipher;
+ 
+     int(*const encrypt_all) (buffer_t *, cipher_t *, size_t);
++    int(*const encrypt_all_with_random) (buffer_t *, cipher_t *, size_t, const uint8_t *);
++    size_t udp_random_len;
+     int(*const decrypt_all) (buffer_t *, cipher_t *, size_t);
+     int(*const encrypt) (buffer_t *, cipher_ctx_t *, size_t);
+     int(*const decrypt) (buffer_t *, cipher_ctx_t *, size_t);
+diff --git a/src/ppbloom.c b/src/ppbloom.c
+index 7f92600..8401e53 100644
+--- a/src/ppbloom.c
++++ b/src/ppbloom.c
+@@ -22,10 +22,14 @@
+ 
+ #include <errno.h>
+ #include <stdlib.h>
++#include <stdint.h>
+ 
+ #include "bloom.h"
+ #include "ppbloom.h"
+ #include "utils.h"
++#ifdef MODULE_TUNNEL
++#include "../libbloom/murmur2/murmurhash2.h"
++#endif
+ 
+ #define PING 0
+ #define PONG 1
+@@ -35,6 +39,9 @@ static int bloom_count[2];
+ static int current;
+ static int entries;
+ static double error;
++#ifdef MODULE_TUNNEL
++static uint64_t bit_reciprocal;
++#endif
+ 
+ int
+ ppbloom_init(int n, double e)
+@@ -51,6 +58,9 @@ ppbloom_init(int n, double e)
+     if (err)
+         return err;
+ 
++#ifdef MODULE_TUNNEL
++    bit_reciprocal = (UINT64_C(1) << 32) / (unsigned int)ppbloom[PING].bits;
++#endif
+     bloom_count[PING] = 0;
+     bloom_count[PONG] = 0;
+ 
+@@ -59,30 +69,42 @@ ppbloom_init(int n, double e)
+     return 0;
+ }
+ 
+-int
+-ppbloom_check(const void *buffer, int len)
++#ifdef MODULE_TUNNEL
++static inline uint32_t
++bloom_index(uint32_t value, uint32_t divisor, uint64_t reciprocal)
+ {
+-    int ret;
+-
+-    ret = bloom_check(ppbloom + PING, buffer, len);
+-    if (ret)
+-        return ret;
+-
+-    ret = bloom_check(ppbloom + PONG, buffer, len);
+-    if (ret)
+-        return ret;
++    // The truncated reciprocal underestimates the quotient by at most one.
++    uint32_t quotient = (uint32_t)((value * reciprocal) >> 32);
++    uint32_t remainder = value - quotient * divisor;
++    return remainder >= divisor ? remainder - divisor : remainder;
++}
+ 
+-    return 0;
++static void
++add_hashed(struct bloom *filter, unsigned int a, unsigned int b)
++{
++    uint32_t divisor = filter->bits;
++    uint64_t reciprocal = bit_reciprocal;
++    for (unsigned int i = 0; i < filter->hashes; i++) {
++        uint32_t x = bloom_index(a + i * b, divisor, reciprocal);
++        filter->bf[x >> 3] |= 1U << (x & 7);
++    }
+ }
+ 
+-int
+-ppbloom_add(const void *buffer, int len)
++static int
++check_hashed(const struct bloom *filter, unsigned int a, unsigned int b)
+ {
+-    int err;
+-    err = bloom_add(ppbloom + current, buffer, len);
+-    if (err == -1)
+-        return err;
++    for (unsigned int i = 0; i < filter->hashes; i++) {
++        uint32_t x = bloom_index(a + i * b, filter->bits, bit_reciprocal);
++        if (!(filter->bf[x >> 3] & (1U << (x & 7))))
++            return 0;
++    }
++    return 1;
++}
++#endif
+ 
++static void
++count_insert(void)
++{
+     bloom_count[current]++;
+ 
+     if (bloom_count[current] >= entries) {
+@@ -90,8 +112,59 @@ ppbloom_add(const void *buffer, int len)
+         current              = current == PING ? PONG : PING;
+         bloom_reset(ppbloom + current);
+     }
++}
++
++#ifdef MODULE_TUNNEL
++ppbloom_hash_t
++ppbloom_hash(const void *buffer, int len)
++{
++    uint32_t first = murmurhash2(buffer, len, 0x9747b28c);
++    return (ppbloom_hash_t){first, murmurhash2(buffer, len, first)};
++}
+ 
++int
++ppbloom_check_hash(ppbloom_hash_t hash)
++{
++    if (!ppbloom[PING].ready || !ppbloom[PONG].ready)
++        return -1;
++    return check_hashed(&ppbloom[PING], hash.first, hash.step) ||
++           check_hashed(&ppbloom[PONG], hash.first, hash.step);
++}
++
++int
++ppbloom_add_hash(ppbloom_hash_t hash)
++{
++    if (!ppbloom[current].ready)
++        return -1;
++    add_hashed(&ppbloom[current], hash.first, hash.step);
++    count_insert();
++    return 0;
++}
++#endif
++
++int
++ppbloom_check(const void *buffer, int len)
++{
++#ifdef MODULE_TUNNEL
++    return ppbloom_check_hash(ppbloom_hash(buffer, len));
++#else
++    int ret = bloom_check(ppbloom + PING, buffer, len);
++    return ret ? ret : bloom_check(ppbloom + PONG, buffer, len);
++#endif
++}
++
++int
++ppbloom_add(const void *buffer, int len)
++{
++#ifdef MODULE_TUNNEL
++    return ppbloom_add_hash(ppbloom_hash(buffer, len));
++#else
++    int err = bloom_add(ppbloom + current, buffer, len);
++    if (err == -1)
++        return err;
++    count_insert();
+     return 0;
++#endif
+ }
+ 
+ void
+diff --git a/src/ppbloom.h b/src/ppbloom.h
+index bfc65bb..120854f 100644
+--- a/src/ppbloom.h
++++ b/src/ppbloom.h
+@@ -28,4 +28,17 @@ int ppbloom_check(const void *buffer, int len);
+ int ppbloom_add(const void *buffer, int len);
+ void ppbloom_free(void);
+ 
++#ifdef MODULE_TUNNEL
++#include <stdint.h>
++
++typedef struct {
++    uint32_t first;
++    uint32_t step;
++} ppbloom_hash_t;
++
++ppbloom_hash_t ppbloom_hash(const void *buffer, int len);
++int ppbloom_check_hash(ppbloom_hash_t hash);
++int ppbloom_add_hash(ppbloom_hash_t hash);
++#endif
++
+ #endif
+diff --git a/src/stream.c b/src/stream.c
+index 849c511..04613d0 100644
+--- a/src/stream.c
++++ b/src/stream.c
+@@ -33,6 +33,9 @@
+ 
+ #include "ppbloom.h"
+ #include "stream.h"
++#ifdef SS_TUNNEL_OPENSSL_CHACHA20
++#include "udp_chacha20.h"
++#endif
+ #include "utils.h"
+ 
+ #define SODIUM_BLOCK_SIZE   64
+@@ -168,6 +171,32 @@ crypto_stream_xor_ic(uint8_t *c, const uint8_t *m, uint64_t mlen,
+     return 0;
+ }
+ 
++#if defined(MODULE_TUNNEL) && defined(__AARCH64EL__) && defined(__ARM_NEON)
++#include "chacha20_arm64.h"
++#endif
++
++static int
++crypto_stream_xor_packet(uint8_t *output, const uint8_t *input, size_t len,
++                         const uint8_t *nonce, const uint8_t *key, int method)
++{
++#if defined(MODULE_TUNNEL) && defined(__AARCH64EL__) && defined(__ARM_NEON)
++    if (method == CHACHA20IETF)
++        return chacha20_ietf_datagram_xor(output, input, len, nonce, key);
++#endif
++    return crypto_stream_xor_ic(output, input, len, nonce, 0, key, method);
++}
++
++static int
++stream_udp_xor(uint8_t *out, const uint8_t *in, size_t len, const uint8_t *nonce,
++               const cipher_t *cipher)
++{
++#ifdef SS_TUNNEL_OPENSSL_CHACHA20
++    if (cipher->method == CHACHA20IETF && udp_chacha20_xor(out, in, len, nonce, cipher->key) == 0)
++        return CRYPTO_OK;
++#endif
++    return crypto_stream_xor_packet(out, in, len, nonce, cipher->key, cipher->method);
++}
++
+ const cipher_kt_t *
+ stream_get_cipher_type(int method)
+ {
+@@ -300,11 +329,35 @@ cipher_ctx_update(cipher_ctx_t *ctx, uint8_t *output, size_t *olen,
+                                  (uint8_t *)output, olen);
+ }
+ 
++static void
++stream_ctx_init_with_nonce(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc,
++                           const uint8_t *nonce)
++{
++    sodium_memzero(cipher_ctx, sizeof(cipher_ctx_t));
++    stream_cipher_ctx_init(cipher_ctx, cipher->method, enc);
++    cipher_ctx->cipher = cipher;
++
++    if (enc) {
++        if (nonce != NULL) {
++            memcpy(cipher_ctx->nonce, nonce, cipher->nonce_len);
++        } else {
++            rand_bytes(cipher_ctx->nonce, cipher->nonce_len);
++        }
++    }
++}
++
+ int
+ stream_encrypt_all(buffer_t *plaintext, cipher_t *cipher, size_t capacity)
++{
++    return stream_encrypt_all_with_nonce(plaintext, cipher, capacity, NULL);
++}
++
++int
++stream_encrypt_all_with_nonce(buffer_t *plaintext, cipher_t *cipher, size_t capacity,
++                              const uint8_t *packet_nonce)
+ {
+     cipher_ctx_t cipher_ctx;
+-    stream_ctx_init(cipher, &cipher_ctx, 1);
++    stream_ctx_init_with_nonce(cipher, &cipher_ctx, 1, packet_nonce);
+ 
+     size_t nonce_len = cipher->nonce_len;
+     int err          = CRYPTO_OK;
+@@ -323,10 +376,8 @@ stream_encrypt_all(buffer_t *plaintext, cipher_t *cipher, size_t capacity)
+ #endif
+ 
+     if (cipher->method >= SALSA20) {
+-        crypto_stream_xor_ic((uint8_t *)(ciphertext->data + nonce_len),
+-                             (const uint8_t *)plaintext->data, (uint64_t)(plaintext->len),
+-                             (const uint8_t *)nonce,
+-                             0, cipher->key, cipher->method);
++        err = stream_udp_xor((uint8_t *)(ciphertext->data + nonce_len),
++                             (const uint8_t *)plaintext->data, plaintext->len, nonce, cipher);
+     } else {
+         err = cipher_ctx_update(&cipher_ctx, (uint8_t *)(ciphertext->data + nonce_len),
+                                 &ciphertext->len, (const uint8_t *)plaintext->data,
+@@ -455,7 +506,13 @@ stream_decrypt_all(buffer_t *ciphertext, cipher_t *cipher, size_t capacity)
+     uint8_t *nonce = cipher_ctx.nonce;
+     memcpy(nonce, ciphertext->data, nonce_len);
+ 
+-    if (ppbloom_check((void *)nonce, nonce_len) == 1) {
++#ifdef MODULE_TUNNEL
++    ppbloom_hash_t iv_hash = ppbloom_hash(nonce, nonce_len);
++    int seen_iv = ppbloom_check_hash(iv_hash);
++#else
++    int seen_iv = ppbloom_check(nonce, nonce_len);
++#endif
++    if (seen_iv == 1) {
+         LOGE("crypto: stream: repeat IV detected");
+         return CRYPTO_ERROR;
+     }
+@@ -463,10 +520,9 @@ stream_decrypt_all(buffer_t *ciphertext, cipher_t *cipher, size_t capacity)
+     cipher_ctx_set_nonce(&cipher_ctx, nonce, nonce_len, 0);
+ 
+     if (cipher->method >= SALSA20) {
+-        crypto_stream_xor_ic((uint8_t *)plaintext->data,
++        err = stream_udp_xor((uint8_t *)plaintext->data,
+                              (const uint8_t *)(ciphertext->data + nonce_len),
+-                             (uint64_t)(ciphertext->len - nonce_len),
+-                             (const uint8_t *)nonce, 0, cipher->key, cipher->method);
++                             ciphertext->len - nonce_len, nonce, cipher);
+     } else {
+         err = cipher_ctx_update(&cipher_ctx, (uint8_t *)plaintext->data, &plaintext->len,
+                                 (const uint8_t *)(ciphertext->data + nonce_len),
+@@ -484,7 +540,11 @@ stream_decrypt_all(buffer_t *ciphertext, cipher_t *cipher, size_t capacity)
+     dump("NONCE", ciphertext->data, nonce_len);
+ #endif
+ 
+-    ppbloom_add((void *)nonce, nonce_len);
++#ifdef MODULE_TUNNEL
++    ppbloom_add_hash(iv_hash);
++#else
++    ppbloom_add(nonce, nonce_len);
++#endif
+ 
+     bswap_data(ciphertext, plaintext);
+     ciphertext->len = plaintext->len;
+@@ -627,13 +687,7 @@ stream_decrypt(buffer_t *ciphertext, cipher_ctx_t *cipher_ctx, size_t capacity)
+ void
+ stream_ctx_init(cipher_t *cipher, cipher_ctx_t *cipher_ctx, int enc)
+ {
+-    sodium_memzero(cipher_ctx, sizeof(cipher_ctx_t));
+-    stream_cipher_ctx_init(cipher_ctx, cipher->method, enc);
+-    cipher_ctx->cipher = cipher;
+-
+-    if (enc) {
+-        rand_bytes(cipher_ctx->nonce, cipher->nonce_len);
+-    }
++    stream_ctx_init_with_nonce(cipher, cipher_ctx, enc, NULL);
+ }
+ 
+ cipher_t *
+diff --git a/src/stream.h b/src/stream.h
+index 35bd98f..9d62aff 100644
+--- a/src/stream.h
++++ b/src/stream.h
+@@ -42,6 +42,7 @@
+ #include "crypto.h"
+ 
+ int stream_encrypt_all(buffer_t *, cipher_t *, size_t);
++int stream_encrypt_all_with_nonce(buffer_t *, cipher_t *, size_t, const uint8_t *);
+ int stream_decrypt_all(buffer_t *, cipher_t *, size_t);
+ int stream_encrypt(buffer_t *, cipher_ctx_t *, size_t);
+ int stream_decrypt(buffer_t *, cipher_ctx_t *, size_t);
+diff --git a/src/udp_chacha20.c b/src/udp_chacha20.c
+new file mode 100644
+index 0000000..4c9fca1
+--- /dev/null
++++ b/src/udp_chacha20.c
+@@ -0,0 +1,46 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include <limits.h>
++#include <openssl/evp.h>
++#include <sodium.h>
++#include <string.h>
++
++#include "udp_chacha20.h"
++
++/* UDP runs on the tunnel's single event loop. */
++static EVP_CIPHER_CTX *packet_ctx;
++
++void
++udp_chacha20_cleanup(void)
++{
++    EVP_CIPHER_CTX_free(packet_ctx);
++    packet_ctx = NULL;
++}
++
++int
++udp_chacha20_xor(uint8_t *out, const uint8_t *in, size_t len,
++                 const uint8_t *nonce, const uint8_t *key)
++{
++    if (len > INT_MAX)
++        return -1;
++
++    /* UDP starts at block zero. Even the largest datagram cannot wrap the
++     * low 32 bits of OpenSSL's ChaCha20 counter. */
++    uint8_t iv[sizeof(uint32_t) + crypto_stream_chacha20_ietf_NONCEBYTES] = { 0 };
++    memcpy(iv + sizeof(uint32_t), nonce, crypto_stream_chacha20_ietf_NONCEBYTES);
++
++    const EVP_CIPHER *type = NULL;
++    if (packet_ctx == NULL) {
++        packet_ctx = EVP_CIPHER_CTX_new();
++        type = EVP_chacha20();
++    }
++    int written;
++    if (packet_ctx != NULL &&
++        EVP_EncryptInit_ex(packet_ctx, type, NULL, key, iv) == 1 &&
++        EVP_EncryptUpdate(packet_ctx, out, &written, in, (int)len) == 1 &&
++        written == (int)len) {
++        return 0;
++    }
++    udp_chacha20_cleanup();
++    return -1;
++}
+diff --git a/src/udp_chacha20.h b/src/udp_chacha20.h
+new file mode 100644
+index 0000000..d3ead4f
+--- /dev/null
++++ b/src/udp_chacha20.h
+@@ -0,0 +1,11 @@
++#ifndef SS_UDP_CHACHA20_H
++#define SS_UDP_CHACHA20_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++int udp_chacha20_xor(uint8_t *out, const uint8_t *in, size_t len,
++                     const uint8_t *nonce, const uint8_t *key);
++void udp_chacha20_cleanup(void);
++
++#endif
+diff --git a/src/udprelay.c b/src/udprelay.c
+index 5de3883..8e2694d 100644
+--- a/src/udprelay.c
++++ b/src/udprelay.c
+@@ -52,6 +52,9 @@
+ #include "netutils.h"
+ #include "cache.h"
+ #include "udprelay.h"
++#ifdef SS_TUNNEL_OPENSSL_CHACHA20
++#include "udp_chacha20.h"
++#endif
+ #include "winsock.h"
+ 
+ #ifdef MODULE_REMOTE
+@@ -74,6 +77,21 @@
+ #define EWOULDBLOCK EAGAIN
+ #endif
+ 
++
++#if defined(MODULE_TUNNEL)
++#include "stream.h"
++#endif
++
++#if defined(__linux__) && defined(MODULE_TUNNEL) && defined(HAVE_RECVMMSG) && defined(HAVE_SENDMMSG)
++#define TUNNEL_UDP_BATCH_SIZE 8
++static buffer_t tunnel_reply_buffers[TUNNEL_UDP_BATCH_SIZE];
++static buffer_t tunnel_request_buffers[TUNNEL_UDP_BATCH_SIZE];
++#endif
++#ifdef MODULE_TUNNEL
++static buffer_t tunnel_request_buffer;
++static buffer_t tunnel_single_reply_buffer;
++#endif
++
+ static void server_recv_cb(EV_P_ ev_io *w, int revents);
+ static void remote_recv_cb(EV_P_ ev_io *w, int revents);
+ static void remote_timeout_cb(EV_P_ ev_timer *watcher, int revents);
+@@ -622,6 +640,11 @@ void
+ close_and_free_remote(EV_P_ remote_ctx_t *ctx)
+ {
+     if (ctx != NULL) {
++#ifdef MODULE_TUNNEL
++        if (ctx->server_ctx != NULL && ctx->server_ctx->last_remote == ctx) {
++            ctx->server_ctx->last_remote = NULL;
++        }
++#endif
+         ev_timer_stop(EV_A_ & ctx->watcher);
+         ev_io_stop(EV_A_ & ctx->io);
+         close(ctx->fd);
+@@ -766,6 +789,225 @@ void convert_ipv4_mapped_ipv6(struct sockaddr_storage* addr) {
+     }
+ }
+ 
++#ifdef MODULE_LOCAL
++static int
++decode_remote_response(server_ctx_t *server_ctx, buffer_t *buf,
++                       const struct sockaddr *src_addr, struct sockaddr_storage *dst_addr)
++{
++    if (server_ctx->crypto->decrypt_all(buf, server_ctx->crypto->cipher, buf_size)) {
++        LOGE("failed to handshake with %s: %s",
++             get_addr_str(src_addr, false), "suspicious UDP packet");
++        return 0;
++    }
++
++    int len = parse_udprelay_header(buf->data, buf->len, NULL, NULL, dst_addr);
++#ifdef MODULE_REDIR
++    if (dst_addr->ss_family != AF_INET && dst_addr->ss_family != AF_INET6) {
++        LOGI("[udp] ss-redir does not support domain name");
++        return 0;
++    }
++#endif
++    if (len == 0) {
++        LOGE("[udp] error in parse header");
++    }
++    return len;
++}
++#endif
++
++#ifdef MODULE_TUNNEL
++/* ss-tunnel handles UDP packets synchronously on one event loop. */
++static void
++reserve_tunnel_buffer(buffer_t *buf, size_t capacity)
++{
++    if (buf->capacity < capacity) {
++        brealloc(buf, capacity, capacity);
++    }
++}
++
++static void
++release_tunnel_buffer(buffer_t *buf)
++{
++    bfree(buf);
++    buf->data = NULL;
++}
++#endif
++
++#ifdef TUNNEL_UDP_BATCH_SIZE
++struct tunnel_datagrams {
++    struct mmsghdr messages[TUNNEL_UDP_BATCH_SIZE];
++    struct iovec iov[TUNNEL_UDP_BATCH_SIZE];
++    struct sockaddr_storage sources[TUNNEL_UDP_BATCH_SIZE];
++};
++
++static int recvmmsg_supported = 1;
++
++/* Return -1 only when the caller should use recvfrom instead. */
++static int
++receive_tunnel_messages(int fd, struct mmsghdr *messages)
++{
++    int count = recvmmsg(fd, messages, TUNNEL_UDP_BATCH_SIZE, MSG_DONTWAIT, NULL);
++    if (count >= 0) {
++        return count;
++    }
++    if (errno == ENOSYS) {
++        recvmmsg_supported = 0;
++        return -1;
++    }
++    if (errno != EAGAIN && errno != EINTR) {
++        ERROR("[udp] recvmmsg");
++    }
++    return 0;
++}
++
++static int
++receive_tunnel_datagrams(int fd, buffer_t *buffers, struct tunnel_datagrams *batch, size_t headroom)
++{
++    if (!recvmmsg_supported) {
++        return -1;
++    }
++
++    for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
++        buffer_t *buf = &buffers[i];
++        reserve_tunnel_buffer(buf, (size_t)buf_size + headroom);
++        memset(&batch->sources[i], 0, sizeof(batch->sources[i]));
++        batch->iov[i] = (struct iovec){ .iov_base = buf->data + headroom, .iov_len = buf_size };
++        batch->messages[i] = (struct mmsghdr){ .msg_hdr = {
++            .msg_name = &batch->sources[i], .msg_namelen = sizeof(batch->sources[i]),
++            .msg_iov = &batch->iov[i], .msg_iovlen = 1
++        } };
++    }
++
++    return receive_tunnel_messages(fd, batch->messages);
++}
++
++/* Connected sockets only receive from their configured peer. */
++static struct {
++    struct mmsghdr messages[TUNNEL_UDP_BATCH_SIZE];
++    struct iovec iov[TUNNEL_UDP_BATCH_SIZE];
++} connected_replies;
++
++static int
++receive_connected_replies(int fd)
++{
++    if (!recvmmsg_supported) {
++        return -1;
++    }
++
++    if (connected_replies.messages[0].msg_hdr.msg_iov == NULL ||
++        connected_replies.iov[0].iov_len != (size_t)buf_size) {
++        for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
++            buffer_t *buf = &tunnel_reply_buffers[i];
++            reserve_tunnel_buffer(buf, buf_size);
++            connected_replies.iov[i] = (struct iovec){ .iov_base = buf->data, .iov_len = buf_size };
++            connected_replies.messages[i] = (struct mmsghdr){ .msg_hdr = {
++                .msg_iov = &connected_replies.iov[i], .msg_iovlen = 1
++            } };
++        }
++    }
++    return receive_tunnel_messages(fd, connected_replies.messages);
++}
++
++static int
++send_tunnel_datagrams(int fd, struct mmsghdr *messages, int count)
++{
++    static int sendmmsg_supported = 1;
++    const int minimum_batch_size = 2;
++    int sent = 0;
++    int handled = 0;
++    if (count >= minimum_batch_size && sendmmsg_supported) {
++        sent = sendmmsg(fd, messages, count, MSG_DONTWAIT);
++        if (sent > 0) {
++            handled = 1;
++        } else if (sent < 0 && errno == EAGAIN) {
++            /* UDP replies are dropped on backpressure. */
++            return 1;
++        } else if (sent < 0 && errno == ENOSYS) {
++            sendmmsg_supported = 0;
++        }
++    }
++    /* Continue from the first unsent datagram after a partial send. */
++    for (int i = max(sent, 0); i < count; i++) {
++        struct msghdr *msg = &messages[i].msg_hdr;
++        ssize_t n = sendto(fd, msg->msg_iov->iov_base, msg->msg_iov->iov_len,
++                           MSG_DONTWAIT, msg->msg_name, msg->msg_namelen);
++        if (n >= 0 || errno == EAGAIN) {
++            handled = 1;
++        } else {
++            ERROR("[udp] sendto");
++        }
++    }
++    return handled;
++}
++
++static int
++receive_tunnel_replies(EV_P_ remote_ctx_t *remote_ctx)
++{
++    struct tunnel_datagrams batch;
++    struct mmsghdr *messages = batch.messages;
++    server_ctx_t *server_ctx = remote_ctx->server_ctx;
++    const struct sockaddr *peer = NULL;
++    int count;
++    if (remote_ctx->connected) {
++        messages = connected_replies.messages;
++        peer = server_ctx->remote_addr;
++        count = receive_connected_replies(remote_ctx->fd);
++    } else
++    {
++        count = receive_tunnel_datagrams(remote_ctx->fd, tunnel_reply_buffers, &batch, 0);
++    }
++    if (count < 0) {
++        return 0;
++    }
++
++    struct sockaddr *client_addr = (struct sockaddr *)&remote_ctx->src_addr;
++    socklen_t client_addr_len = get_sockaddr_len(client_addr);
++    struct iovec send_iov[TUNNEL_UDP_BATCH_SIZE];
++    struct mmsghdr replies[TUNNEL_UDP_BATCH_SIZE];
++    int reply_count = 0;
++    for (int i = 0; i < count; i++) {
++        buffer_t *buf = &tunnel_reply_buffers[i];
++        if (messages[i].msg_hdr.msg_flags & MSG_TRUNC) {
++            continue;
++        }
++        if (verbose) {
++            LOGI("[udp] remote receive a packet");
++        }
++        buf->len = messages[i].msg_len;
++        buf->idx = 0;
++        if (verbose && buf->len > (size_t)packet_size) {
++            LOGI("[udp] remote_recv_recvmmsg fragmentation, MTU at least be: " SSIZE_FMT,
++                 (ssize_t)(buf->len + PACKET_HEADER_SIZE));
++        }
++        const struct sockaddr *src = peer != NULL ? peer : (struct sockaddr *)&batch.sources[i];
++        int len = decode_remote_response(server_ctx, buf, src, NULL);
++        /* Decryption can swap storage, even when the decoded header is invalid.
++         * Both receive paths use these buffers. */
++        connected_replies.iov[i].iov_base = buf->data;
++        if (len == 0) {
++            continue;
++        }
++
++        buf->len -= len;
++        char *payload = buf->data + len;
++        if (verbose && buf->len > (size_t)packet_size) {
++            LOGI("[udp] remote_recv_sendmmsg fragmentation, MTU at least be: " SSIZE_FMT,
++                 (ssize_t)(buf->len + PACKET_HEADER_SIZE));
++        }
++        send_iov[reply_count] = (struct iovec){ .iov_base = payload, .iov_len = buf->len };
++        replies[reply_count] = (struct mmsghdr){ .msg_hdr = {
++            .msg_name = client_addr, .msg_namelen = client_addr_len,
++            .msg_iov = &send_iov[reply_count], .msg_iovlen = 1
++        } };
++        reply_count++;
++    }
++
++    if (send_tunnel_datagrams(server_ctx->fd, replies, reply_count)) {
++        ev_timer_again(EV_A_ &remote_ctx->watcher);
++    }
++    return 1;
++}
++#endif
++
+ static void
+ remote_recv_cb(EV_P_ ev_io *w, int revents)
+ {
+@@ -780,19 +1022,39 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
+         return;
+     }
+ 
++#ifdef TUNNEL_UDP_BATCH_SIZE
++    if (receive_tunnel_replies(EV_A_ remote_ctx)) {
++        return;
++    }
++#endif
++
+     if (verbose) {
+         LOGI("[udp] remote receive a packet");
+     }
+ 
+     struct sockaddr_storage src_addr;
+     socklen_t src_addr_len = sizeof(struct sockaddr_storage);
+-    memset(&src_addr, 0, src_addr_len);
++    struct sockaddr *source = (struct sockaddr *)&src_addr;
++#if defined(MODULE_TUNNEL) && defined(__linux__)
++    if (remote_ctx->connected) {
++        source = NULL;
++    }
++#endif
++    if (source != NULL) {
++        memset(&src_addr, 0, src_addr_len);
++    }
+ 
++#ifdef MODULE_TUNNEL
++    buffer_t *buf = &tunnel_single_reply_buffer;
++    reserve_tunnel_buffer(buf, buf_size);
++    buf->idx = 0;
++#else
+     buffer_t *buf = ss_malloc(sizeof(buffer_t));
+     balloc(buf, buf_size);
++#endif
+ 
+     // recv
+-    r = recvfrom(remote_ctx->fd, buf->data, buf_size, 0, (struct sockaddr *)&src_addr, &src_addr_len);
++    r = recvfrom(remote_ctx->fd, buf->data, buf_size, 0, source, source != NULL ? &src_addr_len : NULL);
+ 
+     if (r == -1) {
+         // error on recv
+@@ -806,39 +1068,30 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
+     }
+ 
+     buf->len = r;
++    size_t payload_offset = 0;
+ 
+ #ifdef MODULE_LOCAL
+-    int err = server_ctx->crypto->decrypt_all(buf, server_ctx->crypto->cipher, buf_size);
+-    if (err) {
+-        LOGE("failed to handshake with %s: %s",
+-                get_addr_str((struct sockaddr *)&src_addr, false), "suspicious UDP packet");
+-        // drop the packet silently
+-        goto CLEAN_UP;
+-    }
+-
++    const struct sockaddr *peer = source != NULL ? source : server_ctx->remote_addr;
+ #ifdef MODULE_REDIR
+     struct sockaddr_storage dst_addr;
+     memset(&dst_addr, 0, sizeof(struct sockaddr_storage));
+-    int len = parse_udprelay_header(buf->data, buf->len, NULL, NULL, &dst_addr);
+-
+-    if (dst_addr.ss_family != AF_INET && dst_addr.ss_family != AF_INET6) {
+-        LOGI("[udp] ss-redir does not support domain name");
+-        goto CLEAN_UP;
+-    }
++    int len = decode_remote_response(server_ctx, buf, peer, &dst_addr);
+ #else
+-    int len = parse_udprelay_header(buf->data, buf->len, NULL, NULL, NULL);
++    int len = decode_remote_response(server_ctx, buf, peer, NULL);
+ #endif
+ 
+     if (len == 0) {
+-        // error when parsing header
+-        LOGE("[udp] error in parse header");
+         goto CLEAN_UP;
+     }
+ 
+ #if defined(MODULE_TUNNEL) || defined(MODULE_REDIR)
+     // Construct packet
+     buf->len -= len;
++#if defined(MODULE_TUNNEL)
++    payload_offset = len;
++#else
+     memmove(buf->data, buf->data + len, buf->len);
++#endif
+ #else
+ #ifdef __ANDROID__
+     rx += buf->len;
+@@ -934,7 +1187,7 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
+ 
+     size_t remote_src_addr_len = get_sockaddr_len((struct sockaddr *)&mapped_src_addr);
+ 
+-    int s = sendto(src_fd, buf->data, buf->len, 0,
++    int s = sendto(src_fd, buf->data + payload_offset, buf->len, 0,
+                    (struct sockaddr *)&mapped_src_addr, remote_src_addr_len);
+     if (s == -1 && !(errno == EAGAIN || errno == EWOULDBLOCK)) {
+         ERROR("[udp] remote_recv_sendto");
+@@ -946,7 +1199,7 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
+ #else
+     size_t remote_src_addr_len = get_sockaddr_len((struct sockaddr *)&remote_ctx->src_addr);
+ 
+-    int s = sendto(server_ctx->fd, buf->data, buf->len, 0,
++    int s = sendto(server_ctx->fd, buf->data + payload_offset, buf->len, 0,
+                    (struct sockaddr *)&remote_ctx->src_addr, remote_src_addr_len);
+     if (s == -1 && !(errno == EAGAIN || errno == EWOULDBLOCK)) {
+         ERROR("[udp] remote_recv_sendto");
+@@ -961,10 +1214,307 @@ remote_recv_cb(EV_P_ ev_io *w, int revents)
+ 
+ CLEAN_UP:
+ 
++#ifndef MODULE_TUNNEL
+     bfree(buf);
+     ss_free(buf);
++#endif
++    return;
+ }
+ 
++#ifdef MODULE_LOCAL
++static remote_ctx_t *
++open_local_udp_remote(EV_P_ server_ctx_t *server_ctx,
++                      const struct sockaddr_storage *src_addr, char *key)
++{
++    const struct sockaddr *remote_addr = server_ctx->remote_addr;
++    // Bind to any port
++    int remotefd = create_remote_socket(remote_addr->sa_family == AF_INET6);
++    if (remotefd < 0) {
++        ERROR("[udp] udprelay bind() error");
++        return NULL;
++    }
++    setnonblocking(remotefd);
++
++#ifdef SO_NOSIGPIPE
++    set_nosigpipe(remotefd);
++#endif
++#ifdef IP_TOS
++    // Set QoS flag
++    int tos = 46 << 2;
++    int rc = setsockopt(remotefd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
++    if (rc < 0 && errno != ENOPROTOOPT) {
++        LOGE("setting ipv4 dscp failed: %d", errno);
++    }
++#ifdef IPV6_TCLASS
++    rc = setsockopt(remotefd, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof(tos));
++    if (rc < 0 && errno != ENOPROTOOPT) {
++        LOGE("setting ipv6 dscp failed: %d", errno);
++    }
++#endif
++#endif
++#ifdef SET_INTERFACE
++    if (server_ctx->iface) {
++        if (setinterface(remotefd, server_ctx->iface) == -1)
++            ERROR("setinterface");
++    }
++#endif
++
++#ifdef __ANDROID__
++    if (vpn) {
++        if (protect_socket(remotefd) == -1) {
++            ERROR("protect_socket");
++            close(remotefd);
++            return NULL;
++        }
++    }
++#endif
++
++    // Init remote_ctx
++    remote_ctx_t *remote_ctx = new_remote(remotefd, server_ctx);
++    remote_ctx->src_addr = *src_addr;
++    remote_ctx->af       = remote_addr->sa_family;
++#if defined(MODULE_TUNNEL) && defined(__linux__)
++    /* A socket without a route yet keeps using explicit destinations. */
++    remote_ctx->connected = connect(remotefd, remote_addr, server_ctx->remote_addr_len) == 0;
++#endif
++
++    // Add to conn cache
++    if (cache_insert(server_ctx->conn_cache, key, HASH_KEY_LEN, remote_ctx) != 0) {
++        close_and_free_remote(EV_A_ remote_ctx);
++        return NULL;
++    }
++
++    // Start remote io
++    ev_io_start(EV_A_ & remote_ctx->io);
++    ev_timer_start(EV_A_ & remote_ctx->watcher);
++    return remote_ctx;
++}
++#endif
++
++#ifdef MODULE_TUNNEL
++static const struct sockaddr *
++tunnel_udp_peer(const remote_ctx_t *remote, socklen_t *len)
++{
++#if defined(__linux__)
++    if (remote->connected) {
++        *len = 0;
++        return NULL;
++    }
++#endif
++    *len = remote->server_ctx->remote_addr_len;
++    return remote->server_ctx->remote_addr;
++}
++
++static size_t
++encode_tunnel_destination(const ss_addr_t *destination, char *header)
++{
++    if (destination->host == NULL || destination->port == NULL) {
++        return 0;
++    }
++
++    struct in_addr ipv4;
++    struct in6_addr ipv6;
++    size_t len = 0;
++    if (inet_pton(AF_INET, destination->host, &ipv4) == 1) {
++        header[len++] = 1;
++        memcpy(header + len, &ipv4, sizeof(ipv4));
++        len += sizeof(ipv4);
++    } else if (inet_pton(AF_INET6, destination->host, &ipv6) == 1) {
++        header[len++] = 4;
++        memcpy(header + len, &ipv6, sizeof(ipv6));
++        len += sizeof(ipv6);
++    } else {
++        size_t host_len = strlen(destination->host);
++        if (host_len == 0 || host_len > UINT8_MAX) {
++            return 0;
++        }
++        header[len++] = 3;
++        header[len++] = (char)host_len;
++        memcpy(header + len, destination->host, host_len);
++        len += host_len;
++    }
++    uint16_t port = htons((uint16_t)atoi(destination->port));
++    memcpy(header + len, &port, sizeof(port));
++    return len + sizeof(port);
++}
++
++static remote_ctx_t *
++tunnel_remote_for_client(EV_P_ server_ctx_t *server_ctx, struct sockaddr_storage *source)
++{
++    remote_ctx_t *remote = server_ctx->last_remote;
++    /* The last client is already at the newest end of the LRU cache. */
++    if (remote != NULL && memcmp(&remote->src_addr, source, sizeof(*source)) == 0) {
++        ev_timer_again(EV_A_ &remote->watcher);
++        return remote;
++    }
++
++    char *key = hash_key(server_ctx->remote_addr->sa_family, source);
++    cache_lookup(server_ctx->conn_cache, key, HASH_KEY_LEN, &remote);
++    if (remote == NULL) {
++        remote = open_local_udp_remote(EV_A_ server_ctx, source, key);
++    } else {
++        ev_timer_again(EV_A_ &remote->watcher);
++    }
++    server_ctx->last_remote = remote;
++    return remote;
++}
++
++static const uint8_t *
++tunnel_packet_ivs(const crypto_t *crypto, size_t count)
++{
++    enum { pool_count = 21, iv_size = crypto_stream_chacha20_ietf_NONCEBYTES };
++    if (count == 0 || count > pool_count ||
++        crypto->encrypt_all_with_random != stream_encrypt_all_with_nonce ||
++        crypto->udp_random_len != crypto_stream_chacha20_ietf_NONCEBYTES) {
++        return NULL;
++    }
++
++    /* Refill with 21 whole IVs in one draw of at most 256 bytes. The single
++     * event loop consumes the pool only after daemonization. Refill early
++     * when a request needs more contiguous IVs than remain in the pool. */
++    static uint8_t pool[pool_count * iv_size];
++    static size_t next = pool_count;
++    if (count > pool_count - next) {
++        rand_bytes(pool, sizeof(pool));
++        next = 0;
++    }
++    const uint8_t *ivs = pool + next * iv_size;
++    next += count;
++    return ivs;
++}
++
++static int
++encrypt_tunnel_request(server_ctx_t *server_ctx, buffer_t *buf, const uint8_t *packet_random)
++{
++    if (verbose) {
++        LOGI("[udp] server receive a packet");
++    }
++    size_t header_len = server_ctx->tunnel_header_len;
++    memcpy(buf->data, server_ctx->tunnel_header, header_len);
++    buf->len += header_len;
++    size_t capacity = (size_t)buf_size + header_len;
++    crypto_t *crypto = server_ctx->crypto;
++    int err = packet_random == NULL
++              ? crypto->encrypt_all(buf, crypto->cipher, capacity)
++              : crypto->encrypt_all_with_random(buf, crypto->cipher, capacity, packet_random);
++    if (err) {
++        return err;
++    }
++
++    if (verbose && buf->len > (size_t)packet_size) {
++        LOGI("[udp] server_recv_sendto fragmentation, MTU at least be: " SSIZE_FMT,
++             (ssize_t)(buf->len + PACKET_HEADER_SIZE));
++    }
++    return CRYPTO_OK;
++}
++
++#if defined(TUNNEL_UDP_BATCH_SIZE)
++static int
++receive_tunnel_requests(EV_P_ server_ctx_t *server_ctx)
++{
++    struct tunnel_datagrams batch;
++    int count = receive_tunnel_datagrams(server_ctx->fd, tunnel_request_buffers, &batch,
++                                          server_ctx->tunnel_header_len);
++    if (count < 0) {
++        return 0;
++    }
++
++    uint8_t random_bytes[TUNNEL_UDP_BATCH_SIZE * max(MAX_KEY_LENGTH, MAX_NONCE_LENGTH)];
++    size_t random_len = server_ctx->crypto->udp_random_len;
++    const uint8_t *packet_randomness = NULL;
++    packet_randomness = tunnel_packet_ivs(server_ctx->crypto, count);
++    if (packet_randomness == NULL && count > 0 && random_len > 0) {
++        /* Each received datagram gets a separate slice. */
++        rand_bytes(random_bytes, count * random_len);
++        packet_randomness = random_bytes;
++    }
++
++    struct iovec send_iov[TUNNEL_UDP_BATCH_SIZE];
++    struct mmsghdr requests[TUNNEL_UDP_BATCH_SIZE];
++    remote_ctx_t *pending_remote = NULL;
++    int pending_count = 0;
++    for (int i = 0; i < count; i++) {
++        if (batch.messages[i].msg_hdr.msg_flags & MSG_TRUNC) {
++            continue;
++        }
++        struct sockaddr_storage *source = &batch.sources[i];
++        if (pending_remote != NULL && memcmp(&pending_remote->src_addr, source, sizeof(*source)) != 0) {
++            /* Flush before a lookup for another client can evict this socket. */
++            if (pending_count > 0) {
++                send_tunnel_datagrams(pending_remote->fd, requests, pending_count);
++            }
++            pending_count = 0;
++            pending_remote = NULL;
++        }
++
++        pending_remote = tunnel_remote_for_client(EV_A_ server_ctx, source);
++        if (pending_remote == NULL) {
++            continue;
++        }
++
++        buffer_t *buf = &tunnel_request_buffers[i];
++        buf->len = batch.messages[i].msg_len;
++        buf->idx = 0;
++        const uint8_t *packet_random = packet_randomness == NULL ? NULL : packet_randomness + i * random_len;
++        if (encrypt_tunnel_request(server_ctx, buf, packet_random) != CRYPTO_OK) {
++            continue;
++        }
++
++        socklen_t peer_len;
++        const struct sockaddr *peer = tunnel_udp_peer(pending_remote, &peer_len);
++        send_iov[pending_count] = (struct iovec){ .iov_base = buf->data, .iov_len = buf->len };
++        requests[pending_count] = (struct mmsghdr){ .msg_hdr = {
++            .msg_name = (void *)peer, .msg_namelen = peer_len,
++            .msg_iov = &send_iov[pending_count], .msg_iovlen = 1
++        } };
++        pending_count++;
++    }
++    if (pending_count > 0) {
++        send_tunnel_datagrams(pending_remote->fd, requests, pending_count);
++    }
++    return 1;
++}
++#endif
++
++static void
++server_recv_cb(EV_P_ ev_io *w, int revents)
++{
++    server_ctx_t *server_ctx = (server_ctx_t *)w;
++#if defined(TUNNEL_UDP_BATCH_SIZE)
++    if (receive_tunnel_requests(EV_A_ server_ctx)) {
++        return;
++    }
++#endif
++    struct sockaddr_storage source = { 0 };
++    socklen_t source_len = sizeof(source);
++    buffer_t *buf = &tunnel_request_buffer;
++    size_t header_len = server_ctx->tunnel_header_len;
++    reserve_tunnel_buffer(buf, (size_t)buf_size + header_len);
++    ssize_t n = recvfrom(server_ctx->fd, buf->data + header_len, buf_size, 0,
++                         (struct sockaddr *)&source, &source_len);
++    if (n < 0) {
++        ERROR("[udp] server_recv_recvfrom");
++        return;
++    }
++
++    buf->len = n;
++    buf->idx = 0;
++    remote_ctx_t *remote = tunnel_remote_for_client(EV_A_ server_ctx, &source);
++    if (remote == NULL) {
++        return;
++    }
++    const uint8_t *packet_random = NULL;
++    packet_random = tunnel_packet_ivs(server_ctx->crypto, 1);
++    if (encrypt_tunnel_request(server_ctx, buf, packet_random) != CRYPTO_OK) {
++        return;
++    }
++    socklen_t peer_len;
++    const struct sockaddr *peer = tunnel_udp_peer(remote, &peer_len);
++    if (sendto(remote->fd, buf->data, buf->len, 0, peer, peer_len) < 0) {
++        ERROR("[udp] server_recv_sendto");
++    }
++}
++#else
+ static void
+ server_recv_cb(EV_P_ ev_io *w, int revents)
+ {
+@@ -1049,7 +1599,7 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
+ #endif
+ 
+ #ifdef MODULE_LOCAL
+-#if !defined(MODULE_TUNNEL) && !defined(MODULE_REDIR)
++#ifndef MODULE_REDIR
+ #ifdef __ANDROID__
+     tx += buf->len;
+ #endif
+@@ -1112,62 +1662,6 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
+     memcpy(buf->data, addr_header, addr_header_len);
+     buf->len += addr_header_len;
+ 
+-#elif MODULE_TUNNEL
+-
+-    char addr_header[MAX_ADDR_HEADER_SIZE] = { 0 };
+-    char *host                             = server_ctx->tunnel_addr.host;
+-    char *port                             = server_ctx->tunnel_addr.port;
+-    uint16_t port_num                      = (uint16_t)atoi(port);
+-    uint16_t port_net_num                  = htons(port_num);
+-    int addr_header_len                    = 0;
+-
+-    struct cork_ip ip;
+-    if (cork_ip_init(&ip, host) != -1) {
+-        if (ip.version == 4) {
+-            // send as IPv4
+-            struct in_addr host_addr;
+-            memset(&host_addr, 0, sizeof(struct in_addr));
+-            int host_len = sizeof(struct in_addr);
+-
+-            if (inet_pton(AF_INET, host, &host_addr) == -1) {
+-                FATAL("IP parser error");
+-            }
+-            addr_header[addr_header_len++] = 1;
+-            memcpy(addr_header + addr_header_len, &host_addr, host_len);
+-            addr_header_len += host_len;
+-        } else if (ip.version == 6) {
+-            // send as IPv6
+-            struct in6_addr host_addr;
+-            memset(&host_addr, 0, sizeof(struct in6_addr));
+-            int host_len = sizeof(struct in6_addr);
+-
+-            if (inet_pton(AF_INET6, host, &host_addr) == -1) {
+-                FATAL("IP parser error");
+-            }
+-            addr_header[addr_header_len++] = 4;
+-            memcpy(addr_header + addr_header_len, &host_addr, host_len);
+-            addr_header_len += host_len;
+-        } else {
+-            FATAL("IP parser error");
+-        }
+-    } else {
+-        // send as domain
+-        int host_len = strlen(host);
+-
+-        addr_header[addr_header_len++] = 3;
+-        addr_header[addr_header_len++] = host_len;
+-        memcpy(addr_header + addr_header_len, host, host_len);
+-        addr_header_len += host_len;
+-    }
+-    memcpy(addr_header + addr_header_len, &port_net_num, 2);
+-    addr_header_len += 2;
+-
+-    // reconstruct the buffer
+-    brealloc(buf, buf->len + addr_header_len, buf_size);
+-    memmove(buf->data + addr_header_len, buf->data, buf->len);
+-    memcpy(buf->data, addr_header, addr_header_len);
+-    buf->len += addr_header_len;
+-
+ #else
+ 
+     char host[MAX_HOSTNAME_LEN] = { 0 };
+@@ -1236,7 +1730,7 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
+ 
+ #ifdef MODULE_LOCAL
+ 
+-#if !defined(MODULE_TUNNEL) && !defined(MODULE_REDIR)
++#ifndef MODULE_REDIR
+     if (frag) {
+         LOGE("[udp] drop a message since frag is not 0, but %d", frag);
+         goto CLEAN_UP;
+@@ -1247,59 +1741,10 @@ server_recv_cb(EV_P_ ev_io *w, int revents)
+     const int remote_addr_len          = server_ctx->remote_addr_len;
+ 
+     if (remote_ctx == NULL) {
+-        // Bind to any port
+-        int remotefd = create_remote_socket(remote_addr->sa_family == AF_INET6);
+-        if (remotefd < 0) {
+-            ERROR("[udp] udprelay bind() error");
++        remote_ctx = open_local_udp_remote(EV_A_ server_ctx, &src_addr, key);
++        if (remote_ctx == NULL) {
+             goto CLEAN_UP;
+         }
+-        setnonblocking(remotefd);
+-
+-#ifdef SO_NOSIGPIPE
+-        set_nosigpipe(remotefd);
+-#endif
+-#ifdef IP_TOS
+-        // Set QoS flag
+-        int tos = 46 << 2;
+-        int rc = setsockopt(remotefd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+-        if (rc < 0 && errno != ENOPROTOOPT) {
+-            LOGE("setting ipv4 dscp failed: %d", errno);
+-        }
+-#ifdef IPV6_TCLASS
+-        rc = setsockopt(remotefd, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof(tos));
+-        if (rc < 0 && errno != ENOPROTOOPT) {
+-            LOGE("setting ipv6 dscp failed: %d", errno);
+-        }
+-#endif
+-#endif
+-#ifdef SET_INTERFACE
+-        if (server_ctx->iface) {
+-            if (setinterface(remotefd, server_ctx->iface) == -1)
+-                ERROR("setinterface");
+-        }
+-#endif
+-
+-#ifdef __ANDROID__
+-        if (vpn) {
+-            if (protect_socket(remotefd) == -1) {
+-                ERROR("protect_socket");
+-                close(remotefd);
+-                goto CLEAN_UP;
+-            }
+-        }
+-#endif
+-
+-        // Init remote_ctx
+-        remote_ctx           = new_remote(remotefd, server_ctx);
+-        remote_ctx->src_addr = src_addr;
+-        remote_ctx->af       = remote_addr->sa_family;
+-
+-        // Add to conn cache
+-        cache_insert(conn_cache, key, HASH_KEY_LEN, (void *)remote_ctx);
+-
+-        // Start remote io
+-        ev_io_start(EV_A_ & remote_ctx->io);
+-        ev_timer_start(EV_A_ & remote_ctx->watcher);
+     }
+ 
+     if (offset > 0) {
+@@ -1429,6 +1874,7 @@ CLEAN_UP:
+     bfree(buf);
+     ss_free(buf);
+ }
++#endif
+ 
+ void
+ free_cb(void *key, void *element)
+@@ -1452,6 +1898,14 @@ init_udprelay(const char *server_host, const char *server_port,
+ #endif
+               int mtu, crypto_t *crypto, int timeout, const char *iface)
+ {
++#ifdef MODULE_TUNNEL
++    char tunnel_header[MAX_ADDR_HEADER_SIZE];
++    size_t tunnel_header_len = encode_tunnel_destination(&tunnel_addr, tunnel_header);
++    if (tunnel_header_len == 0) {
++        LOGE("[udp] invalid tunnel destination");
++        return -1;
++    }
++#endif
+     s_port = server_port;
+     // Initialize ev loop
+     struct ev_loop *loop = EV_DEFAULT;
+@@ -1488,7 +1942,8 @@ init_udprelay(const char *server_host, const char *server_port,
+     server_ctx->remote_addr     = remote_addr;
+     server_ctx->remote_addr_len = remote_addr_len;
+ #ifdef MODULE_TUNNEL
+-    server_ctx->tunnel_addr = tunnel_addr;
++    memcpy(server_ctx->tunnel_header, tunnel_header, tunnel_header_len);
++    server_ctx->tunnel_header_len = tunnel_header_len;
+ #endif
+ #endif
+ 
+@@ -1514,4 +1969,18 @@ free_udprelay()
+         ss_free(server_ctx);
+         server_ctx_list[server_num] = NULL;
+     }
++#ifdef MODULE_TUNNEL
++    release_tunnel_buffer(&tunnel_request_buffer);
++    release_tunnel_buffer(&tunnel_single_reply_buffer);
++#ifdef SS_TUNNEL_OPENSSL_CHACHA20
++    udp_chacha20_cleanup();
++#endif
++#endif
++#ifdef TUNNEL_UDP_BATCH_SIZE
++    memset(&connected_replies, 0, sizeof(connected_replies));
++    for (int i = 0; i < TUNNEL_UDP_BATCH_SIZE; i++) {
++        release_tunnel_buffer(&tunnel_reply_buffers[i]);
++        release_tunnel_buffer(&tunnel_request_buffers[i]);
++    }
++#endif
+ }
+diff --git a/src/udprelay.h b/src/udprelay.h
+index 7242491..b908a32 100644
+--- a/src/udprelay.h
++++ b/src/udprelay.h
+@@ -59,7 +59,9 @@ typedef struct server_ctx {
+     const struct sockaddr *remote_addr;
+     int remote_addr_len;
+ #ifdef MODULE_TUNNEL
+-    ss_addr_t tunnel_addr;
++    char tunnel_header[MAX_ADDR_HEADER_SIZE];
++    size_t tunnel_header_len;
++    struct remote_ctx *last_remote;
+ #endif
+ #endif
+ #ifdef MODULE_REMOTE
+@@ -83,6 +85,9 @@ typedef struct remote_ctx {
+     ev_timer watcher;
+     int af;
+     int fd;
++#if defined(MODULE_TUNNEL) && defined(__linux__)
++    int connected;
++#endif
+     struct sockaddr_storage src_addr;
+ #ifdef MODULE_REMOTE
+     struct sockaddr_storage dst_addr;
+diff --git a/tests/test-chacha20-arm64.c b/tests/test-chacha20-arm64.c
+new file mode 100644
+index 0000000..d98da81
+--- /dev/null
++++ b/tests/test-chacha20-arm64.c
+@@ -0,0 +1,35 @@
++#include <stdio.h>
++#include <string.h>
++#include <sodium.h>
++
++#include "chacha20_arm64.h"
++
++int
++main(void)
++{
++    if (sodium_init() < 0)
++        return 1;
++
++    uint8_t key[crypto_stream_chacha20_ietf_KEYBYTES];
++    uint8_t nonce[crypto_stream_chacha20_ietf_NONCEBYTES];
++    uint8_t plaintext[4101], actual[4101], expected[4101];
++    for (size_t len = 0; len <= 4096; len++) {
++        randombytes_buf(key, sizeof(key));
++        randombytes_buf(nonce, sizeof(nonce));
++        randombytes_buf(plaintext, sizeof(plaintext));
++        const uint8_t *input = plaintext + (len & 3);
++        uint8_t *output = actual + (len & 3);
++        memset(actual, 0xa5, sizeof(actual));
++        if (crypto_stream_chacha20_ietf_xor(expected, input, len, nonce, key) ||
++            chacha20_ietf_datagram_xor(output, input, len, nonce, key) ||
++            memcmp(output, expected, len) ||
++            output[len] != 0xa5 ||
++            chacha20_ietf_datagram_xor(output, output, len, nonce, key) ||
++            memcmp(output, input, len)) {
++            fprintf(stderr, "ChaCha20-IETF mismatch at %zu bytes\n", len);
++            return 1;
++        }
++    }
++    puts("ChaCha20-IETF matches libsodium for all 4097 datagram sizes");
++    return 0;
++}
+diff --git a/tests/test-ppbloom-compat.c b/tests/test-ppbloom-compat.c
+new file mode 100644
+index 0000000..8b5ef8a
+--- /dev/null
++++ b/tests/test-ppbloom-compat.c
+@@ -0,0 +1,52 @@
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "ppbloom.h"
++
++int upstream_ppbloom_init(int n, double e);
++int upstream_ppbloom_check(const void *buffer, int len);
++int upstream_ppbloom_add(const void *buffer, int len);
++void upstream_ppbloom_free(void);
++
++static uint32_t random_state = UINT32_C(0x4f1bbcdc);
++
++static uint8_t
++next_byte(void)
++{
++    random_state ^= random_state << 13;
++    random_state ^= random_state >> 17;
++    random_state ^= random_state << 5;
++    return (uint8_t)random_state;
++}
++
++int
++main(void)
++{
++    if (upstream_ppbloom_init(128, 0.01) || ppbloom_init(128, 0.01))
++        return 2;
++
++    uint8_t last[32] = {0};
++    for (int i = 0; i < 5000; i++) {
++        uint8_t nonce[32];
++        int len = 8 + (i / 9) % 25;
++        if (i % 9 == 7) {
++            memcpy(nonce, last, len);
++        } else {
++            for (int j = 0; j < len; j++)
++                nonce[j] = next_byte();
++            memcpy(last, nonce, len);
++        }
++        int expected = upstream_ppbloom_check(nonce, len);
++        int actual = ppbloom_check(nonce, len);
++        if (expected != actual ||
++            upstream_ppbloom_add(nonce, len) != ppbloom_add(nonce, len)) {
++            fprintf(stderr, "Bloom filters differ at input %d\n", i);
++            return 1;
++        }
++    }
++    upstream_ppbloom_free();
++    ppbloom_free();
++    puts("UDP Bloom checks match the upstream filter through 5000 inputs and rotations");
++    return 0;
++}
